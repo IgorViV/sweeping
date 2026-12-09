@@ -5,7 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::cli::Options;
-use crate::human::{display_path, escape_json, human, objects, pad, pad_left, safe_target};
+use crate::human::{
+    display_path, escape_json, human, objects, pad, pad_left, safe_target, set_permissions_mode,
+};
 use crate::journal;
 use crate::rules::{action_label, should_delete};
 use crate::scan::{Candidate, Category};
@@ -267,6 +269,9 @@ fn ensure_trash(root: &Path) -> Result<PathBuf, String> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             fs::create_dir(&trash).map_err(|error| format!("{}: {error}", trash.display()))?;
+            // Системная корзина macOS обычно 0700; не делаем созданную нами
+            // корзину доступной другим пользователям.
+            set_permissions_mode(&trash, 0o700);
         }
         Err(error) => return Err(format!("{}: {error}", trash.display())),
     }

@@ -42,6 +42,21 @@ fn write_file(path: &Path, size: usize) {
     fs::write(path, vec![b'x'; size]).unwrap();
 }
 
+fn write_app(root: &Path, name: &str, identifier: &str) {
+    let contents = root.join(format!("Applications/{name}.app/Contents"));
+    fs::create_dir_all(&contents).unwrap();
+    fs::write(
+        contents.join("Info.plist"),
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <plist version=\"1.0\"><dict>\
+             <key>CFBundleIdentifier</key><string>{identifier}</string>\
+             </dict></plist>\n"
+        ),
+    )
+    .unwrap();
+}
+
 fn run_root(root: &Path, args: &[&str]) -> Output {
     let mut command = Command::new(binary());
     command.arg("--root").arg(root).args(args);
@@ -340,7 +355,14 @@ fn intermediate_symlink_is_not_followed() {
 #[test]
 fn min_size_filters_small_entries() {
     let fixture = Fixture::new();
-    let output = fixture.run(&["scan", "--json", "--min-size", "10M"]);
+    let output = fixture.run(&[
+        "scan",
+        "--json",
+        "--min-size",
+        "10M",
+        "--category",
+        "caches,leftovers",
+    ]);
     assert!(output.status.success());
     let json = stdout(&output);
     assert!(
@@ -403,4 +425,116 @@ fn json_delete_errors_exit_nonzero() {
         json.contains("Permission denied") || json.contains("os error 13"),
         "{json}"
     );
+}
+
+#[test]
+fn installed_app_with_dotted_dir_is_not_a_leftover() {
+    let fixture = Fixture::new();
+    write_app(&fixture.root, "Zoom", "us.zoom.xos");
+    write_file(
+        &fixture
+            .path("Library/Application Support/zoom.us")
+            .join("data.bin"),
+        2 * 1024 * 1024,
+    );
+
+    let scan = fixture.run(&["scan", "--category", "leftovers", "--json"]);
+    assert!(scan.status.success(), "{}", stderr(&scan));
+    assert!(
+        !stdout(&scan).contains("zoom.us"),
+        "данные установленного Zoom не должны считаться хвостом: {}",
+        stdout(&scan)
+    );
+
+    let clean = fixture.run(&[
+        "clean",
+        "--yes",
+        "--leftovers",
+        "--older-than",
+        "0",
+        "--json",
+    ]);
+    assert!(clean.status.success(), "{}", stderr(&clean));
+    assert!(
+        fixture.path("Library/Application Support/zoom.us").exists(),
+        "данные установленного Zoom не должны удаляться"
+    );
+}
+
+#[test]
+fn system_daemon_data_is_not_a_leftover() {
+    let fixture = Fixture::new();
+    write_file(
+        &fixture
+            .path("Library/Application Support/networkserviceproxy")
+            .join("data.bin"),
+        2 * 1024 * 1024,
+    );
+    write_file(
+        &fixture
+            .path("Library/HTTPStorages/askpermissiond")
+            .join("data.bin"),
+        2 * 1024 * 1024,
+    );
+    write_file(
+        &fixture
+            .path("Library/Application Scripts/group.com.apple.stocks-news")
+            .join("data.bin"),
+        2 * 1024 * 1024,
+    );
+
+    let output = fixture.run(&["scan", "--category", "leftovers", "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json = stdout(&output);
+    assert!(!json.contains("networkserviceproxy"), "{json}");
+    assert!(!json.contains("askpermissiond"), "{json}");
+    assert!(!json.contains("group.com.apple"), "{json}");
+}
+
+#[test]
+fn small_trash_is_cleaned_with_trash_flag() {
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.path(".Trash/old.bin")).unwrap();
+    write_file(&fixture.path(".Trash/tiny.bin"), 10_000);
+
+    let scan = fixture.run(&["scan", "--json"]);
+    assert!(scan.status.success(), "{}", stderr(&scan));
+    assert!(
+        stdout(&scan).contains("\"category\":\"trash\""),
+        "корзина должна показываться независимо от --min-size: {}",
+        stdout(&scan)
+    );
+
+    let clean = fixture.run(&["clean", "--yes", "--trash", "--json"]);
+    assert!(clean.status.success(), "{}", stderr(&clean));
+    assert!(
+        !fixture.path(".Trash/tiny.bin").exists(),
+        "маленькая корзина должна очищаться"
+    );
+    let journal = fs::read_to_string(fixture.path(".sweepings/journal.jsonl")).unwrap();
+    assert!(journal.contains("empty_trash"), "{journal}");
+}
+
+#[cfg(unix)]
+#[test]
+fn journal_and_created_trash_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    fs::remove_dir_all(fixture.path(".Trash")).unwrap();
+
+    let output = fixture.run(&[
+        "clean",
+        "--yes",
+        "--leftovers",
+        "--older-than",
+        "0",
+        "--json",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&fixture.path(".Trash")), 0o700);
+    assert_eq!(mode(&fixture.path(".sweepings")), 0o700);
+    assert_eq!(mode(&fixture.path(".sweepings/journal.jsonl")), 0o600);
 }

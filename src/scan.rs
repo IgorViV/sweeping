@@ -75,6 +75,16 @@ fn real_entry(path: &Path) -> bool {
     }
 }
 
+/// Есть ли в каталоге хотя бы одна запись: пустую корзину показывать и
+/// «очищать» бессмысленно.
+fn has_entries(path: &Path) -> bool {
+    match fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_some(),
+        // Нечитаемый каталог не скрываем: очистка сама сообщит об ошибке.
+        Err(_) => true,
+    }
+}
+
 fn add(
     specs: &mut Vec<Spec>,
     seen: &mut HashSet<PathBuf>,
@@ -121,7 +131,7 @@ pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> Vec<Cand
 
     // Корзина
     let trash = root.join(".Trash");
-    if real_entry(&trash) {
+    if real_entry(&trash) && has_entries(&trash) {
         add(
             &mut specs,
             &mut seen,
@@ -255,7 +265,10 @@ pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> Vec<Cand
         .into_iter()
         .zip(sizes)
         .filter_map(|(spec, bytes)| {
-            if bytes < options.min_size {
+            // Корзина очищается целиком, поэтому порог размера к ней не
+            // применяется: иначе `clean --yes --trash` молча ничего бы не делал
+            // для корзины меньше `--min-size`.
+            if spec.category != Category::Trash && bytes < options.min_size {
                 return None;
             }
             let modified = fs::symlink_metadata(&spec.path)

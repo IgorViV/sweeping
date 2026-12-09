@@ -15,6 +15,10 @@
 //!   хвостами: их слишком легко перепутать с системным или общим каталогом;
 //! * в `Preferences` рассматриваем только reverse-DNS имена.
 
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::OnceLock;
+
 use crate::human::normalize;
 
 /// Системные и служебные каталоги macOS, которые не принадлежат приложениям.
@@ -23,6 +27,7 @@ const SYSTEM_NAMES: &[&str] = &[
     "addressbook",
     "animoji",
     "apple",
+    "askpermissiond",
     "biome",
     "caches",
     "callhistorydb",
@@ -37,21 +42,26 @@ const SYSTEM_NAMES: &[&str] = &[
     "dock",
     "duetexpertcenter",
     "electron",
+    "familycircled",
     "fileprovider",
     "homekit",
     "icloud",
     "instruments",
     "intelligenceflow",
+    "iphoneupdaterlogs",
     "isolatedstorage",
     "knowledge",
     "metadata",
     "mobilesync",
+    "networkserviceproxy",
     "personalizationportrait",
     "simulator",
     "siriknowledge",
     "spotlight",
+    "syncservices",
     "systemlog",
     "trial",
+    "videosubscriptionsd",
     "webkit",
 ];
 
@@ -68,10 +78,78 @@ const REVERSE_DNS_PREFIXES: &[&str] = &[
 /// Имя принадлежит системе или общему компоненту, а не приложению.
 pub fn is_system_name(name: &str) -> bool {
     let normalized = normalize(name);
-    if normalized.starts_with("comapple") || normalized.starts_with("orgapple") {
+    if is_apple_bundle_name(&normalized) {
         return true;
     }
-    SYSTEM_NAMES.iter().any(|known| normalized == *known)
+    if SYSTEM_NAMES.iter().any(|known| normalized == *known) {
+        return true;
+    }
+    matches_system_tokens(system_tokens(), &normalized)
+}
+
+/// `com.apple.*`, `org.apple.*` и контейнеры групп `group.com.apple.*`.
+fn is_apple_bundle_name(normalized: &str) -> bool {
+    let name = normalized.strip_prefix("group").unwrap_or(normalized);
+    name.starts_with("comapple") || name.starts_with("orgapple")
+}
+
+/// Имена системных компонентов macOS: фреймворки и демоны из launchd.
+///
+/// Постоянный список [`SYSTEM_NAMES`] не может успевать за новыми версиями
+/// macOS, поэтому дополнительно сверяемся с системой: у части системных служб
+/// нет `.app`-бандла, и по эвристике «приложение не найдено» их данные
+/// выглядели бы хвостами (`videosubscriptionsd`, `networkserviceproxy`, …).
+fn system_tokens() -> &'static HashSet<String> {
+    static TOKENS: OnceLock<HashSet<String>> = OnceLock::new();
+    TOKENS.get_or_init(|| {
+        let mut tokens = HashSet::new();
+        for dir in [
+            "/System/Library/Frameworks",
+            "/System/Library/PrivateFrameworks",
+            "/System/Library/LaunchAgents",
+            "/System/Library/LaunchDaemons",
+        ] {
+            collect_system_tokens(Path::new(dir), &mut tokens);
+        }
+        tokens
+    })
+}
+
+fn collect_system_tokens(dir: &Path, tokens: &mut HashSet<String>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let stem = name
+            .strip_suffix(".framework")
+            .or_else(|| name.strip_suffix(".plist"))
+            .unwrap_or(&name);
+        let whole = normalize(stem);
+        if whole.len() >= 5 {
+            tokens.insert(whole);
+        }
+        // `com.apple.askpermissiond.plist` -> `askpermissiond`.
+        for part in stem.split('.') {
+            let part = normalize(part);
+            if part.len() >= 5 {
+                tokens.insert(part);
+            }
+        }
+    }
+}
+
+/// Совпадает ли имя с системным компонентом. Демоны часто называются как
+/// фреймворк с суффиксом `d`: `AskPermission.framework` -> `askpermissiond`.
+fn matches_system_tokens(tokens: &HashSet<String>, candidate: &str) -> bool {
+    if tokens.contains(candidate) {
+        return true;
+    }
+    match candidate.strip_suffix('d') {
+        Some(stem) if stem.len() >= 5 => tokens.contains(stem),
+        _ => false,
+    }
 }
 
 /// Похоже ли имя на reverse-DNS идентификатор (`com.example.app`).
@@ -116,6 +194,36 @@ mod tests {
         assert!(is_system_name("com.apple.Safari"));
         assert!(is_system_name("org.apple.Something"));
         assert!(!is_system_name("GoneAppZz"));
+    }
+
+    #[test]
+    fn system_daemons_are_protected() {
+        for name in [
+            "videosubscriptionsd",
+            "askpermissiond",
+            "familycircled",
+            "networkserviceproxy",
+            "SyncServices",
+            "iPhone Updater Logs",
+        ] {
+            assert!(is_system_name(name), "{name} должен считаться системным");
+        }
+
+        let mut tokens = HashSet::new();
+        tokens.insert("networkserviceproxy".to_string());
+        tokens.insert("askpermission".to_string());
+        tokens.insert("videosubscriptionsd".to_string());
+        assert!(matches_system_tokens(&tokens, "networkserviceproxy"));
+        assert!(matches_system_tokens(&tokens, "askpermissiond"));
+        assert!(matches_system_tokens(&tokens, "videosubscriptionsd"));
+        assert!(!matches_system_tokens(&tokens, "goneappzz"));
+    }
+
+    #[test]
+    fn apple_group_containers_are_protected() {
+        assert!(is_system_name("group.com.apple.stocks-news"));
+        assert!(is_system_name("group.org.apple.something"));
+        assert!(!is_system_name("group.net.whatsapp.WhatsApp"));
     }
 
     #[test]

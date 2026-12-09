@@ -69,7 +69,7 @@ cargo build --release
 | `хвост` | `~/Library/Application Support`, `Containers`, `Logs`, `Preferences`, `Saved Application State`, `HTTPStorages`, `Application Scripts` — записи, для которых не нашлось установленного приложения | только `--leftovers` **и** возраст ≥ `--older-than` (по умолчанию 30 дней). По умолчанию — в `~/.Trash`, с `--permanent` — сразу |
 | `кэш` | известные кэши из `src/rules.rs` (`pip`, `npm`, `Homebrew`, `Firefox`, `Yandex`, `Xcode DerivedData`, …) | по умолчанию: только известные (безопасные) |
 | `кэш` (неклассифицированный) | остальное в `~/Library/Caches` и `~/.cache` | только `--all-caches` |
-| `корзина` | `~/.Trash` | только `--trash` (очищается содержимое, сам каталог остаётся); обрабатывается до перемещения хвостов |
+| `корзина` | `~/.Trash` | только `--trash` (очищается содержимое, сам каталог остаётся; порог `--min-size` к корзине не применяется); обрабатывается до перемещения хвостов |
 
 Определение «удалённого приложения» — эвристика: собираются имена бандлов из
 `/Applications`, `/System/Applications`, их `Utilities` и `~/Applications`, а
@@ -84,7 +84,11 @@ cargo build --release
 * не входит в denylist системных каталогов macOS (`MobileSync` — бэкапы iPhone,
   `AddressBook`, `CallHistoryDB`, `CallHistoryTransactions`, `CloudDocs`,
   `Knowledge`, `IntelligenceFlow`, `DiagnosticReports` и т. п.);
-* не начинается с `com.apple.*` / `org.apple.*`;
+* не начинается с `com.apple.*` / `org.apple.*` (включая групповые контейнеры
+  `group.com.apple.*` / `group.org.apple.*`);
+* не совпадает с системным фреймворком или демоном macOS — сверка с
+  `/System/Library/Frameworks`, `PrivateFrameworks`, `LaunchAgents`,
+  `LaunchDaemons` динамическая, чтобы не отставать от новых версий macOS;
 * похожа на reverse-DNS идентификатор (`com.example.app`) **или** является
   простым именем не короче 6 символов (`GoneAppZz`); в `Preferences` —
   только reverse-DNS. Короткие имена (`Code`, `Arc`, `Zed`, `Max`) не
@@ -113,6 +117,7 @@ cargo build --release
 Журнал:
 
 - пишется в `~/.sweepings/journal.jsonl` (JSONL, по строке на действие);
+- файл журнала создаётся с правами `0600`, каталог `~/.sweepings` — `0700`;
 - действия: `delete`, `move_to_trash`, `empty_trash`;
 - для перемещения указывается `destination`;
 - dry-run журнал не пишет;
@@ -159,10 +164,11 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 Покрыто: разбор аргументов, размеры, возраст и склонение, защита путей
-(включая симлинк в середине пути), политика хвостов и системный denylist,
-фильтр категорий, dry-run, удаление кэшей, перемещение хвостов в корзину,
-`--permanent`, очистка корзины, журнал, JSON exit code, запрет `HOME`/`/`,
-`--min-size`.
+(включая симлинк в середине пути), политика хвостов и системный denylist
+(включая системные фреймворки и демоны), фильтр категорий, dry-run, удаление
+кэшей, перемещение хвостов в корзину, `--permanent`, очистка корзины (в том
+числе меньше `--min-size`), журнал и его права, JSON exit code, запрет
+`HOME`/`/`, `--min-size`, каталог `zoom.us` установленного приложения.
 
 Структура: `src/cli.rs` (флаги), `src/scan.rs` (обход и размеры),
 `src/apps.rs` (установленные приложения), `src/leftover.rs` (политика

@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::human::escape_json;
+use crate::human::{escape_json, set_permissions_mode};
 use crate::scan::Category;
 
 /// Путь журнала для заданного домашнего каталога.
@@ -51,9 +51,13 @@ pub fn record(
             warn(&journal, &error);
             return;
         }
+        // Журнал содержит пути и размеры; каталог и файл не должны быть
+        // доступны другим пользователям.
+        set_permissions_mode(parent, 0o700);
     }
     match OpenOptions::new().create(true).append(true).open(&journal) {
         Ok(mut file) => {
+            set_permissions_mode(&journal, 0o600);
             if let Err(error) = file.write_all(line.as_bytes()) {
                 warn(&journal, &error);
             }

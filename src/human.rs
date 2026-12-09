@@ -67,6 +67,27 @@ pub fn format_age(days: u64) -> String {
     format!("{days} {word}")
 }
 
+/// Устанавливает права доступа (Unix-биты), если путь существует и не является
+/// символической ссылкой. Ошибки игнорируются: это вспомогательная мера, она не
+/// должна срывать очистку.
+pub fn set_permissions_mode(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = match std::fs::symlink_metadata(path) {
+            Ok(metadata) if !metadata.file_type().is_symlink() => metadata,
+            _ => return,
+        };
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(mode);
+        let _ = std::fs::set_permissions(path, permissions);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+    }
+}
+
 /// Склонение слова «объект»: 1 объект, 2 объекта, 5 объектов.
 pub fn objects(count: u64) -> &'static str {
     match (count % 100, count % 10) {
@@ -332,5 +353,21 @@ mod tests {
 
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permissions_are_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_dir("perm");
+        let file = root.join("journal.jsonl");
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        set_permissions_mode(&file, 0o600);
+
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

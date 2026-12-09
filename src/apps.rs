@@ -66,19 +66,56 @@ impl InstalledApps {
         if candidate.len() < 3 || GENERIC.contains(&candidate.as_str()) {
             return true;
         }
-        if candidate.starts_with("comapple") || candidate.starts_with("orgapple") {
+        // `group.com.apple.*` — контейнеры групп Apple.
+        let apple = candidate
+            .strip_prefix("group")
+            .unwrap_or(candidate.as_str());
+        if apple.starts_with("comapple") || apple.starts_with("orgapple") {
             return true;
         }
         let stripped = strip_vendor_prefix(&candidate);
+        // `zoom.us` — каталог установленного Zoom: короткий токен `zoom`
+        // не совпал бы с нормализованным `zoomus`, поэтому дополнительно
+        // проверяем первый сегмент имени до точки.
+        let first = first_segment(name);
+        let group = group_variant(name);
+        let mut variants = vec![candidate.as_str(), stripped.as_str()];
+        for extra in [group.as_deref(), first.as_deref()].into_iter().flatten() {
+            if !variants.contains(&extra) {
+                variants.push(extra);
+            }
+        }
         self.tokens
             .iter()
-            .any(|token| token_matches(token, &candidate) || token_matches(token, &stripped))
+            .any(|token| variants.iter().any(|variant| token_matches(token, variant)))
     }
 
     #[cfg(test)]
     pub fn token_count(&self) -> usize {
         self.tokens.len()
     }
+}
+
+/// Первый сегмент имени до точки: `zoom.us` -> `zoom`.
+///
+/// Каталоги установленных приложений иногда называются `имя.tld`; без этой
+/// проверки короткий токен приложения не совпадал бы с таким именем.
+fn first_segment(name: &str) -> Option<String> {
+    let first = name.split('.').next()?;
+    if first.len() == name.len() {
+        return None;
+    }
+    let normalized = normalize(first);
+    (normalized.len() >= 3).then_some(normalized)
+}
+
+/// Контейнер группы приложений: `group.net.whatsapp.WhatsApp` -> `whatsapp…`.
+fn group_variant(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("group.")?;
+    if rest.is_empty() {
+        return None;
+    }
+    Some(strip_vendor_prefix(&normalize(rest)))
 }
 
 fn strip_vendor_prefix(name: &str) -> String {
@@ -251,6 +288,29 @@ mod tests {
         assert!(apps.is_installed("ab"));
         assert!(!apps.is_installed("TotallyGoneAppZz"));
         assert!(apps.is_installed("com.apple.iTunesCloud"));
+    }
+
+    #[test]
+    fn dotted_names_match_first_segment() {
+        let mut tokens = HashSet::new();
+        tokens.insert("zoom".to_string());
+        tokens.insert("uszoomxos".to_string());
+        let apps = InstalledApps { tokens };
+
+        assert!(apps.is_installed("zoom.us"));
+        assert!(apps.is_installed("Zoom"));
+        assert!(!apps.is_installed("gone.zz"));
+    }
+
+    #[test]
+    fn group_containers_match_app() {
+        let mut tokens = HashSet::new();
+        tokens.insert("whatsapp".to_string());
+        let apps = InstalledApps { tokens };
+
+        assert!(apps.is_installed("group.net.whatsapp.WhatsApp"));
+        assert!(apps.is_installed("group.com.apple.stocks-news"));
+        assert!(!apps.is_installed("group.net.gone.Gone"));
     }
 
     #[test]
