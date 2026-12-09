@@ -176,6 +176,9 @@ cargo clippy --all-targets -- -D warnings
 (удаление/перемещение), `src/journal.rs` (журнал), `src/report.rs`
 (таблица/JSON), `src/human.rs` (размеры, возраст, безопасность путей).
 
+Подробный разбор архитектуры — диаграммы, модель данных, инварианты
+безопасности и известные долги — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 CI: `.github/workflows/ci.yml` (macOS, fmt, clippy, test).
 
 Лицензия: MIT, см. `LICENSE`.
