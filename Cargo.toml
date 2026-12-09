@@ -5,6 +5,9 @@ edition = "2021"
 rust-version = "1.70"
 description = "Безопасная очистка диска macOS: хвосты удалённых приложений и кэши"
 license = "MIT"
+readme = "README.md"
+keywords = ["macos", "cleanup", "cache", "cli"]
+categories = ["command-line-utilities", "filesystem"]
 
 [[bin]]
 name = "sweepings"

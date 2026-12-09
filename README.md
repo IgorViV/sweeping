@@ -188,4 +188,12 @@ cargo clippy --all-targets -- -D warnings
 
 CI: `.github/workflows/ci.yml` (macOS, fmt, clippy, test).
 
-Лицензия: MIT, см. `LICENSE`.
+## Лицензия и коммерческая модель
+
+- Исходники CLI — **MIT**, см. [LICENSE](LICENSE).
+- Название и логотип лицензией не покрываются: [TRADEMARK.md](TRADEMARK.md).
+- Платное приложение — отдельный продукт под собственным EULA; оно может
+  включать код CLI на условиях MIT с сохранением уведомлений. Модель, FAQ и
+  чек-лист — [docs/LICENSING.md](docs/LICENSING.md).
+- Вклады принимаются под MIT по DCO: [CONTRIBUTING.md](CONTRIBUTING.md).
+- Об уязвимостях — [SECURITY.md](SECURITY.md).
