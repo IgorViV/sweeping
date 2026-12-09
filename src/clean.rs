@@ -63,7 +63,7 @@ pub fn run(root: &Path, candidates: &[Candidate], options: &Options) {
         if planned.is_empty() {
             println!("Нечего удалять с текущими флагами.");
             println!(
-                "Посмотрите `diskjanitor scan` и добавьте нужные флаги: --leftovers, --all-caches, --trash."
+                "Посмотрите `sweepings scan` и добавьте нужные флаги: --leftovers, --all-caches, --trash."
             );
             return;
         }
@@ -186,7 +186,7 @@ pub fn run(root: &Path, candidates: &[Candidate], options: &Options) {
     }
     if !moved.is_empty() {
         println!(
-            "Перемещено в корзину: {} {}, {} (место освободится после `diskjanitor clean --trash --yes`).",
+            "Перемещено в корзину: {} {}, {} (место освободится после `sweepings clean --trash --yes`).",
             moved.len(),
             objects(moved.len() as u64),
             human(moved_bytes)
@@ -339,7 +339,7 @@ mod tests {
             .as_nanos();
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "diskjanitor-clean-{tag}-{}-{nanos}-{seq}",
+            "sweepings-clean-{tag}-{}-{nanos}-{seq}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).unwrap();

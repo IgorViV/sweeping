@@ -1,8 +1,11 @@
-# diskjanitor
+# sweepings
 
 Утилита на Rust для аккуратной очистки диска macOS: находит **данные удалённых
 приложений** и **кэши**, показывает их размеры и удаляет только по явному
 подтверждению.
+
+Название `sweepings` — «то, что смели»: хвосты приложений, старые кэши и
+прочий мусор, который обычно остаётся после удаления программы.
 
 Хвосты удалённых приложений по умолчанию **перемещаются в корзину** — их можно
 восстановить. Кэши удаляются сразу: они пересоздаются приложениями. Все действия
@@ -10,37 +13,36 @@
 
 ## Сборка и запуск
 
-Зависимостей нет — собирается офлайн:
+Зависимостей нет — собирается офлайн. Из каталога проекта:
 
 ```sh
-cd tools/diskjanitor
 cargo build --release
-./target/release/diskjanitor --help
+./target/release/sweepings --help
 ```
 
 ## Быстрый старт
 
 ```sh
 # 1. Что занимает место (ничего не меняет)
-./target/release/diskjanitor scan
+./target/release/sweepings scan
 
 # 2. План удаления безопасных кэшей (пробный прогон, ничего не удаляет)
-./target/release/diskjanitor clean
+./target/release/sweepings clean
 
 # 3. Удалить безопасные кэши
-./target/release/diskjanitor clean --yes
+./target/release/sweepings clean --yes
 
 # 4. Хвосты удалённых приложений старше 30 дней — в корзину
-./target/release/diskjanitor clean --yes --leftovers
+./target/release/sweepings clean --yes --leftovers
 
 # 5. Освободить место, окончательно очистив корзину
-./target/release/diskjanitor clean --yes --trash
+./target/release/sweepings clean --yes --trash
 
 # 6. Удалить хвосты сразу, без корзины (необратимо)
-./target/release/diskjanitor clean --yes --leftovers --permanent
+./target/release/sweepings clean --yes --leftovers --permanent
 
 # 7. Совсем агрессивно: все кэши, включая неклассифицированные
-./target/release/diskjanitor clean --yes --all-caches
+./target/release/sweepings clean --yes --all-caches
 ```
 
 Порядок действий внутри одного запуска: сначала очищается корзина, затем кэши,
@@ -51,10 +53,10 @@ cargo build --release
 Полезные фильтры:
 
 ```sh
-./target/release/diskjanitor scan --min-size 100M        # только крупное
-./target/release/diskjanitor scan --json | jq .          # машинный вывод
-./target/release/diskjanitor clean --older-than 90 --leftovers
-./target/release/diskjanitor scan --category leftovers   # только хвосты
+./target/release/sweepings scan --min-size 100M        # только крупное
+./target/release/sweepings scan --json | jq .          # машинный вывод
+./target/release/sweepings clean --older-than 90 --leftovers
+./target/release/sweepings scan --category leftovers   # только хвосты
 ```
 
 `--category` ограничивает и `scan`, и `clean`: `leftovers`, `caches`, `trash`
@@ -110,7 +112,7 @@ cargo build --release
 
 Журнал:
 
-- пишется в `~/.diskjanitor/journal.jsonl` (JSONL, по строке на действие);
+- пишется в `~/.sweepings/journal.jsonl` (JSONL, по строке на действие);
 - действия: `delete`, `move_to_trash`, `empty_trash`;
 - для перемещения указывается `destination`;
 - dry-run журнал не пишет;

@@ -1,5 +1,5 @@
 [package]
-name = "diskjanitor"
+name = "sweepings"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.70"
@@ -7,7 +7,7 @@ description = "Безопасная очистка диска macOS: хвост�
 license = "MIT"
 
 [[bin]]
-name = "diskjanitor"
+name = "sweepings"
 path = "src/main.rs"
 
 [profile.release]

@@ -70,11 +70,11 @@ pub enum ParseError {
 }
 
 pub const HELP: &str = "\
-diskjanitor — безопасная очистка диска macOS
+sweepings — безопасная очистка диска macOS
 
 Использование:
-  diskjanitor scan  [опции]        показать кандидатов на удаление
-  diskjanitor clean [опции]        удалить (по умолчанию — пробный прогон)
+  sweepings scan  [опции]        показать кандидатов на удаление
+  sweepings clean [опции]        удалить (по умолчанию — пробный прогон)
 
 Опции:
   --json                 вывод в JSON (для scan/clean)
@@ -99,7 +99,7 @@ diskjanitor — безопасная очистка диска macOS
   * данные неустановленных приложений удаляются только с --leftovers и
     соблюдением --older-than; по умолчанию они перемещаются в ~/.Trash,
     а --permanent удаляет их сразу;
-  * журнал действий: ~/.diskjanitor/journal.jsonl;
+  * журнал действий: ~/.sweepings/journal.jsonl;
   * без --yes ничего не удаляется.
 ";
 

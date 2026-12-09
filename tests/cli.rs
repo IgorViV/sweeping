@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::os::unix::fs::PermissionsExt;
 
 fn binary() -> &'static str {
-    env!("CARGO_BIN_EXE_diskjanitor")
+    env!("CARGO_BIN_EXE_sweepings")
 }
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -24,7 +24,7 @@ fn unique_dir(tag: &str) -> PathBuf {
             .as_nanos();
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "diskjanitor-{tag}-{}-{nanos}-{seq}",
+            "sweepings-{tag}-{}-{nanos}-{seq}",
             std::process::id()
         ));
         match fs::create_dir(&root) {
@@ -147,7 +147,7 @@ fn clean_without_yes_is_dry_run() {
         "dry-run не должен удалять"
     );
     assert!(
-        !fixture.path(".diskjanitor/journal.jsonl").exists(),
+        !fixture.path(".sweepings/journal.jsonl").exists(),
         "dry-run не должен писать журнал"
     );
 }
@@ -216,7 +216,7 @@ fn leftovers_are_moved_to_trash_by_default() {
     assert!(json.contains("\"moved_count\":1"), "{json}");
     assert!(json.contains("\"moved_bytes\":"), "{json}");
 
-    let journal = fs::read_to_string(fixture.path(".diskjanitor/journal.jsonl")).unwrap();
+    let journal = fs::read_to_string(fixture.path(".sweepings/journal.jsonl")).unwrap();
     assert!(journal.contains("move_to_trash"), "{journal}");
     assert!(journal.contains("TotallyGoneAppZz"), "{journal}");
     assert!(journal.contains("\"destination\""), "{journal}");
@@ -280,7 +280,7 @@ fn trash_is_emptied_before_leftovers_are_moved() {
     );
     let json = stdout(&output);
     assert!(json.contains("\"moved_count\":1"), "{json}");
-    let journal = fs::read_to_string(fixture.path(".diskjanitor/journal.jsonl")).unwrap();
+    let journal = fs::read_to_string(fixture.path(".sweepings/journal.jsonl")).unwrap();
     assert!(journal.contains("empty_trash"), "{journal}");
     assert!(journal.contains("move_to_trash"), "{journal}");
 }

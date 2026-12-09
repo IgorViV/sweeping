@@ -1,4 +1,4 @@
-//! Журнал действий: JSONL-файл в `~/.diskjanitor/journal.jsonl`.
+//! Журнал действий: JSONL-файл в `~/.sweepings/journal.jsonl`.
 //!
 //! Журнал best-effort: если записать его не удалось, операция всё равно
 //! выполняется, а пользователь получает предупреждение в stderr.
@@ -13,7 +13,7 @@ use crate::scan::Category;
 
 /// Путь журнала для заданного домашнего каталога.
 pub fn path(root: &Path) -> PathBuf {
-    root.join(".diskjanitor").join("journal.jsonl")
+    root.join(".sweepings").join("journal.jsonl")
 }
 
 /// Записывает одно действие в журнал.
@@ -64,7 +64,7 @@ pub fn record(
 
 fn warn(journal: &Path, error: &std::io::Error) {
     eprintln!(
-        "diskjanitor: не удалось записать журнал {}: {error}",
+        "sweepings: не удалось записать журнал {}: {error}",
         journal.display()
     );
 }

@@ -1,4 +1,4 @@
-//! diskjanitor — безопасная очистка диска macOS.
+//! sweepings — безопасная очистка диска macOS.
 //!
 //! Ищет данные неустановленных приложений и кэши, показывает размеры и
 //! удаляет только по явному подтверждению (`--yes`) и в разрешённых каталогах.
@@ -24,7 +24,7 @@ fn main() {
             return;
         }
         Err(cli::ParseError::Version) => {
-            println!("diskjanitor {}", env!("CARGO_PKG_VERSION"));
+            println!("sweepings {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Err(cli::ParseError::Usage(message)) => {
@@ -38,7 +38,7 @@ fn main() {
         None => match default_home() {
             Ok(root) => root,
             Err(message) => {
-                eprintln!("diskjanitor: {message}");
+                eprintln!("sweepings: {message}");
                 std::process::exit(2);
             }
         },
@@ -46,12 +46,12 @@ fn main() {
     let root = match root.canonicalize() {
         Ok(path) => path,
         Err(error) => {
-            eprintln!("diskjanitor: каталог {}: {error}", root.display());
+            eprintln!("sweepings: каталог {}: {error}", root.display());
             std::process::exit(1);
         }
     };
     if root == Path::new("/") {
-        eprintln!("diskjanitor: работа с корнем файловой системы запрещена; укажите --root <DIR>");
+        eprintln!("sweepings: работа с корнем файловой системы запрещена; укажите --root <DIR>");
         std::process::exit(2);
     }
 
