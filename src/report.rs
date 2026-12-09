@@ -77,10 +77,11 @@ pub fn json(root: &Path, candidates: &[Candidate], options: &Options) {
         .iter()
         .map(|candidate| {
             format!(
-                "{{\"path\":\"{}\",\"category\":\"{}\",\"safe\":{},\"bytes\":{},\"age_days\":{},\"deletable\":{},\"action\":\"{}\",\"note\":\"{}\"}}",
+                "{{\"path\":\"{}\",\"category\":\"{}\",\"safe\":{},\"foreign_mount\":{},\"bytes\":{},\"age_days\":{},\"deletable\":{},\"action\":\"{}\",\"note\":\"{}\"}}",
                 crate::human::escape_json(&display_path(root, &candidate.path)),
                 candidate.category.id(),
                 candidate.safe,
+                candidate.foreign_mount,
                 candidate.bytes,
                 crate::human::age_days(candidate.modified),
                 should_delete(candidate, options),

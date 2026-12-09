@@ -161,6 +161,76 @@ fn has_symlink_component(root: &Path, path: &Path) -> bool {
     false
 }
 
+/// Устройство, на котором лежит путь (Unix `st_dev`).
+#[cfg(unix)]
+pub fn device_id(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).ok().map(|meta| meta.dev())
+}
+
+#[cfg(not(unix))]
+pub fn device_id(_path: &Path) -> Option<u64> {
+    None
+}
+
+/// Лежат ли метаданные на заданном устройстве.
+#[cfg(unix)]
+pub fn same_device(dev: u64, metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    metadata.dev() == dev
+}
+
+#[cfg(not(unix))]
+pub fn same_device(_dev: u64, _metadata: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// Проверяет, что путь и все каталоги под ним лежат на том же устройстве,
+/// что и `root`. Нужна перед удалением: `remove_dir_all` не различает
+/// смонтированный том и обычный подкаталог и удалил бы данные на нём.
+pub fn ensure_same_device_tree(root: &Path, path: &Path) -> Result<(), String> {
+    let root_dev = match device_id(root) {
+        Some(dev) => dev,
+        None => return Ok(()),
+    };
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if !same_device(root_dev, &metadata) {
+        return Err(format!("отказ: путь на другом томе ({})", path.display()));
+    }
+    if !metadata.is_dir() {
+        return Ok(());
+    }
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // Нечитаемый каталог не скрываем: удаление само сообщит об ошибке.
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            let entry_meta = match entry.metadata() {
+                Ok(meta) => meta,
+                Err(_) => continue,
+            };
+            if entry_meta.file_type().is_symlink() {
+                continue;
+            }
+            if !same_device(root_dev, &entry_meta) {
+                return Err(format!(
+                    "отказ: внутри есть другой том ({})",
+                    entry_path.display()
+                ));
+            }
+            if entry_meta.is_dir() {
+                stack.push(entry_path);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Проверка, что путь можно удалять: внутри `root`, внутри разрешённого каталога,
 /// не сам разрешённый каталог и без символических ссылок в пути.
 pub fn safe_target(root: &Path, path: &Path) -> Result<(), String> {
@@ -183,6 +253,12 @@ pub fn safe_target(root: &Path, path: &Path) -> Result<(), String> {
             "отказ: это символическая ссылка ({})",
             path.display()
         ));
+    }
+    // Смонтированный том внутри дома — не повод удалять данные на нём.
+    if let Some(root_dev) = device_id(root) {
+        if !same_device(root_dev, &metadata) {
+            return Err(format!("отказ: путь на другом томе ({})", path.display()));
+        }
     }
 
     // Канонизация — дополнительная страховка от платформенных особенностей
@@ -369,5 +445,23 @@ mod tests {
         let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn same_device_tree_accepts_local_path() {
+        let root = temp_dir("device-ok");
+        let path = root.join("Library/Caches/pip");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("a.bin"), b"x").unwrap();
+        assert!(ensure_same_device_tree(&root, &path).is_ok());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rejects_foreign_device() {
+        // /dev — devfs, заведомо другое устройство, чем корень APFS.
+        assert!(ensure_same_device_tree(Path::new("/"), Path::new("/dev")).is_err());
+        assert!(safe_target(Path::new("/"), Path::new("/dev")).is_err());
     }
 }

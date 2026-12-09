@@ -51,9 +51,17 @@ pub fn record(
             warn(&journal, &error);
             return;
         }
+        if is_symlink(parent) {
+            warn_message(&journal, "каталог журнала — символическая ссылка");
+            return;
+        }
         // Журнал содержит пути и размеры; каталог и файл не должны быть
         // доступны другим пользователям.
         set_permissions_mode(parent, 0o700);
+    }
+    if is_symlink(&journal) {
+        warn_message(&journal, "файл журнала — символическая ссылка");
+        return;
     }
     match OpenOptions::new().create(true).append(true).open(&journal) {
         Ok(mut file) => {
@@ -66,9 +74,19 @@ pub fn record(
     }
 }
 
+fn is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
 fn warn(journal: &Path, error: &std::io::Error) {
+    warn_message(journal, &error.to_string());
+}
+
+fn warn_message(journal: &Path, message: &str) {
     eprintln!(
-        "sweepings: не удалось записать журнал {}: {error}",
+        "sweepings: не удалось записать журнал {}: {message}",
         journal.display()
     );
 }

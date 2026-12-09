@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::Options;
 use crate::human::{
-    display_path, escape_json, human, objects, pad, pad_left, safe_target, set_permissions_mode,
+    display_path, ensure_same_device_tree, escape_json, human, objects, pad, pad_left, safe_target,
+    set_permissions_mode,
 };
 use crate::journal;
 use crate::rules::{action_label, should_delete};
@@ -224,6 +225,8 @@ fn order(category: Category) -> u8 {
 
 fn remove_candidate(root: &Path, candidate: &Candidate) -> Result<u64, String> {
     safe_target(root, &candidate.path)?;
+    // Свежая проверка: том мог появиться внутри после сканирования.
+    ensure_same_device_tree(root, &candidate.path)?;
     if candidate.category == Category::Trash && candidate.path == root.join(".Trash") {
         empty_directory(&candidate.path)?;
         return Ok(candidate.bytes);
@@ -241,6 +244,7 @@ fn remove_candidate(root: &Path, candidate: &Candidate) -> Result<u64, String> {
 
 fn move_to_trash(root: &Path, candidate: &Candidate) -> Result<PathBuf, String> {
     safe_target(root, &candidate.path)?;
+    ensure_same_device_tree(root, &candidate.path)?;
     let trash = ensure_trash(root)?;
     let destination = unique_destination(&trash, &candidate.path)?;
     fs::rename(&candidate.path, &destination).map_err(|error| {
@@ -356,6 +360,7 @@ mod tests {
             path: PathBuf::from("/tmp/x"),
             category,
             safe: false,
+            foreign_mount: false,
             bytes: 10,
             modified: None,
             note: String::new(),

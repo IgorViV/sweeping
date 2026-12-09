@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use crate::apps::InstalledApps;
 use crate::cli::Options;
-use crate::human::safe_target;
+use crate::human::{device_id, safe_target, same_device};
 use crate::leftover::is_plausible_leftover;
 use crate::rules::{category_enabled, is_known_cache, CACHE_RULES};
 
@@ -43,9 +43,19 @@ pub struct Candidate {
     pub path: PathBuf,
     pub category: Category,
     pub safe: bool,
+    /// Внутри кандидата есть смонтированный том (другое устройство): удалять
+    /// такой путь нельзя, `remove_dir_all` ушёл бы на этот том.
+    pub foreign_mount: bool,
     pub bytes: u64,
     pub modified: Option<SystemTime>,
     pub note: String,
+}
+
+/// Результат измерения размера: байты и признак другого тома внутри.
+#[derive(Clone, Copy, Debug)]
+pub struct SizeInfo {
+    pub bytes: u64,
+    pub foreign_mount: bool,
 }
 
 struct Spec {
@@ -259,16 +269,16 @@ pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> Vec<Cand
     });
 
     let paths: Vec<PathBuf> = specs.iter().map(|spec| spec.path.clone()).collect();
-    let sizes = sizes_of(&paths);
+    let sizes = sizes_of(root, &paths);
 
     let mut candidates: Vec<Candidate> = specs
         .into_iter()
         .zip(sizes)
-        .filter_map(|(spec, bytes)| {
+        .filter_map(|(spec, size)| {
             // Корзина очищается целиком, поэтому порог размера к ней не
             // применяется: иначе `clean --yes --trash` молча ничего бы не делал
             // для корзины меньше `--min-size`.
-            if spec.category != Category::Trash && bytes < options.min_size {
+            if spec.category != Category::Trash && size.bytes < options.min_size {
                 return None;
             }
             let modified = fs::symlink_metadata(&spec.path)
@@ -278,7 +288,8 @@ pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> Vec<Cand
                 path: spec.path,
                 category: spec.category,
                 safe: spec.safe,
-                bytes,
+                foreign_mount: size.foreign_mount,
+                bytes: size.bytes,
                 modified,
                 note: spec.note,
             })
@@ -289,19 +300,41 @@ pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> Vec<Cand
     candidates
 }
 
-/// Суммарный размер пути без перехода по символическим ссылкам.
-pub fn path_size(path: &Path) -> u64 {
+/// Суммарный размер пути без перехода по символическим ссылкам. Заодно
+/// отмечает вложенные тома: обход не заходит на другое устройство.
+pub fn path_size(root: &Path, path: &Path) -> SizeInfo {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
-        Err(_) => return 0,
+        Err(_) => {
+            return SizeInfo {
+                bytes: 0,
+                foreign_mount: false,
+            }
+        }
     };
     if meta.file_type().is_symlink() {
-        return 0;
+        return SizeInfo {
+            bytes: 0,
+            foreign_mount: false,
+        };
+    }
+    let root_dev = device_id(root);
+    if let Some(root_dev) = root_dev {
+        if !same_device(root_dev, &meta) {
+            return SizeInfo {
+                bytes: 0,
+                foreign_mount: true,
+            };
+        }
     }
     if !meta.is_dir() {
-        return meta.len();
+        return SizeInfo {
+            bytes: meta.len(),
+            foreign_mount: false,
+        };
     }
     let mut total = 0u64;
+    let mut foreign_mount = false;
     let mut stack = vec![path.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = match fs::read_dir(&dir) {
@@ -316,6 +349,13 @@ pub fn path_size(path: &Path) -> u64 {
             if entry_meta.file_type().is_symlink() {
                 continue;
             }
+            if let Some(root_dev) = root_dev {
+                if !same_device(root_dev, &entry_meta) {
+                    // На смонтированный том не заходим: его данные не наши.
+                    foreign_mount = true;
+                    continue;
+                }
+            }
             if entry_meta.is_dir() {
                 stack.push(entry.path());
             } else {
@@ -323,11 +363,18 @@ pub fn path_size(path: &Path) -> u64 {
             }
         }
     }
-    total
+    SizeInfo {
+        bytes: total,
+        foreign_mount,
+    }
 }
 
-fn sizes_of(paths: &[PathBuf]) -> Vec<u64> {
-    let mut result = vec![0u64; paths.len()];
+fn sizes_of(root: &Path, paths: &[PathBuf]) -> Vec<SizeInfo> {
+    let empty = SizeInfo {
+        bytes: 0,
+        foreign_mount: false,
+    };
+    let mut result = vec![empty; paths.len()];
     if paths.is_empty() {
         return result;
     }
@@ -338,12 +385,12 @@ fn sizes_of(paths: &[PathBuf]) -> Vec<u64> {
         .min(paths.len());
     if workers <= 1 || paths.len() < 4 {
         for (index, path) in paths.iter().enumerate() {
-            result[index] = path_size(path);
+            result[index] = path_size(root, path);
         }
         return result;
     }
     let next = AtomicUsize::new(0);
-    let sizes = Mutex::new(vec![0u64; paths.len()]);
+    let sizes = Mutex::new(vec![empty; paths.len()]);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
@@ -351,7 +398,7 @@ fn sizes_of(paths: &[PathBuf]) -> Vec<u64> {
                 if index >= paths.len() {
                     break;
                 }
-                let size = path_size(&paths[index]);
+                let size = path_size(root, &paths[index]);
                 if let Ok(mut guard) = sizes.lock() {
                     guard[index] = size;
                 }
@@ -393,8 +440,18 @@ mod tests {
         write_file(&root.join("a/c.bin"), 50);
         #[cfg(unix)]
         std::os::unix::fs::symlink("/etc/passwd", root.join("a/link")).unwrap();
-        assert_eq!(path_size(&root), 150);
+        let info = path_size(&root, &root);
+        assert_eq!(info.bytes, 150);
+        assert!(!info.foreign_mount);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn path_size_marks_foreign_device() {
+        // /dev — devfs, заведомо другое устройство, чем корень APFS.
+        let info = path_size(Path::new("/"), Path::new("/dev"));
+        assert!(info.foreign_mount);
     }
 
     #[test]

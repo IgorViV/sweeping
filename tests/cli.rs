@@ -538,3 +538,56 @@ fn journal_and_created_trash_are_private() {
     assert_eq!(mode(&fixture.path(".sweepings")), 0o700);
     assert_eq!(mode(&fixture.path(".sweepings/journal.jsonl")), 0o600);
 }
+
+#[cfg(unix)]
+#[test]
+fn journal_directory_symlink_is_not_followed() {
+    let fixture = Fixture::new();
+    let target = unique_dir("journal-dir");
+    std::os::unix::fs::symlink(&target, fixture.path(".sweepings")).unwrap();
+
+    let output = fixture.run(&["clean", "--yes", "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        !target.join("journal.jsonl").exists(),
+        "журнал не должен создаваться по симлинку"
+    );
+    assert!(
+        stderr(&output).contains("символическ"),
+        "ожидалось предупреждение: {}",
+        stderr(&output)
+    );
+    assert!(
+        !fixture.path("Library/Caches/pip").exists(),
+        "очистка должна выполниться, несмотря на отказ журнала"
+    );
+
+    fs::remove_dir_all(&target).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn journal_file_symlink_is_not_followed() {
+    let fixture = Fixture::new();
+    let dir = unique_dir("journal-file");
+    let target = dir.join("target.txt");
+    fs::write(&target, b"ORIGINAL").unwrap();
+    fs::create_dir(fixture.path(".sweepings")).unwrap();
+    std::os::unix::fs::symlink(&target, fixture.path(".sweepings/journal.jsonl")).unwrap();
+
+    let output = fixture.run(&["clean", "--yes", "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        fs::read(&target).unwrap(),
+        b"ORIGINAL",
+        "файл-цель не должен измениться"
+    );
+    assert!(
+        stderr(&output).contains("символическ"),
+        "ожидалось предупреждение: {}",
+        stderr(&output)
+    );
+    assert!(!fixture.path("Library/Caches/pip").exists());
+
+    fs::remove_dir_all(&dir).unwrap();
+}

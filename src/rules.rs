@@ -129,6 +129,10 @@ fn leftover_is_old_enough(candidate: &Candidate, options: &Options) -> bool {
 
 /// Будет ли кандидат удалён при текущих флагах.
 pub fn should_delete(candidate: &Candidate, options: &Options) -> bool {
+    if candidate.foreign_mount {
+        // Внутри путь есть смонтированный том: удаление ушло бы на него.
+        return false;
+    }
     if !category_enabled(candidate.category, options) {
         return false;
     }
@@ -145,6 +149,9 @@ pub fn should_delete(candidate: &Candidate, options: &Options) -> bool {
 pub fn action_label(candidate: &Candidate, options: &Options) -> &'static str {
     if !category_enabled(candidate.category, options) {
         return "категория выключена";
+    }
+    if candidate.foreign_mount {
+        return "другой том";
     }
     if should_delete(candidate, options) {
         return if candidate.category == Category::Leftover && !options.permanent {
@@ -179,6 +186,7 @@ mod tests {
             path: PathBuf::from("/tmp/x"),
             category,
             safe,
+            foreign_mount: false,
             bytes: 10,
             modified: Some(SystemTime::now() - Duration::from_secs(days_old * 86_400)),
             note: String::new(),
@@ -220,6 +228,15 @@ mod tests {
         assert!(should_delete(&fresh, &base));
         base.include_leftovers = false;
         assert!(!should_delete(&old, &base));
+    }
+
+    #[test]
+    fn foreign_device_is_not_deleted() {
+        let mut item = candidate(Category::Cache, true, 0);
+        item.foreign_mount = true;
+        let base = options();
+        assert!(!should_delete(&item, &base));
+        assert_eq!(action_label(&item, &base), "другой том");
     }
 
     #[test]
