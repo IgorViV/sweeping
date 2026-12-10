@@ -15,13 +15,13 @@ jobs:
           components: rustfmt, clippy
 
       - name: Format
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --locked
+        run: cargo test --workspace --locked
 
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --workspace --release --locked

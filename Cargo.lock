@@ -5,3 +5,10 @@ version = 3
 [[package]]
 name = "sweepings"
 version = "0.1.0"
+dependencies = [
+ "sweepings-core",
+]
+
+[[package]]
+name = "sweepings-core"
+version = "0.1.0"

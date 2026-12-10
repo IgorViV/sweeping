@@ -1,6 +1,6 @@
 //! Каталог известных кэшей и политика удаления.
 
-use crate::cli::Options;
+use crate::options::Options;
 use crate::scan::{Candidate, Category};
 
 pub struct CacheRule {
@@ -176,7 +176,7 @@ pub fn action_label(candidate: &Candidate, options: &Options) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::{Command, Options};
+    use crate::options::{Command, Options};
     use crate::scan::{Candidate, Category};
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};

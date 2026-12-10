@@ -6,6 +6,7 @@
 декабрь 2026.
 
 Связанные документы: [README](../README.md) — пользовательская документация,
+[ядро](../crates/core/README.md) — библиотечный крейт,
 [CI](../.github/workflows/ci.yml) — проверки, [тесты](../tests/cli.rs) —
 интеграционные сценарии.
 
@@ -55,13 +56,13 @@ APFS-клонов и hardlinks.
 
 | Показатель | Значение |
 |---|---|
-| Модулей | 10 |
-| Строк в `src/` | 2 737 |
+| Модулей | 11 (8 в ядре + 3 в CLI) |
+| Строк в `crates/core` + `src/` | 2 796 |
 | Строк интеграционных тестов | 593 |
-| Тестов | 60 (40 unit + 20 integration) |
+| Тестов | 60 (34 unit core + 6 unit CLI + 20 integration) |
 | Внешних зависимостей | 0 |
 | `unsafe` | 0 |
-| Release-бинарь | ≈525 КиБ (537 312 байт) |
+| Release-бинарь | ≈525 КиБ (537 328 байт) |
 | MSRV | Rust 1.70 |
 | Платформа | macOS |
 
@@ -92,18 +93,27 @@ APFS-клонов и hardlinks.
 
 ## 3. Карта модулей
 
+Ядро вынесено в библиотечный крейт `sweepings-core`, CLI остаётся корневым
+пакетом `sweepings` (имя, README, тесты и `cargo install` не меняются).
+
 ```mermaid
 flowchart TD
-    main["main.rs<br/>точка входа"]
-    cli["cli.rs<br/>аргументы"]
-    scan["scan.rs<br/>обход и размеры"]
-    apps["apps.rs<br/>установленные приложения"]
-    leftover["leftover.rs<br/>политика хвостов"]
-    rules["rules.rs<br/>кэши и политика удаления"]
-    clean["clean.rs<br/>удаление и корзина"]
-    journal["journal.rs<br/>JSONL-журнал"]
-    report["report.rs<br/>таблица и JSON"]
-    human["human.rs<br/>размеры, пути, права"]
+    subgraph core["sweepings-core (lib, MIT)"]
+        options["options.rs"]
+        scan["scan.rs"]
+        apps["apps.rs"]
+        leftover["leftover.rs"]
+        rules["rules.rs"]
+        clean["clean.rs"]
+        journal["journal.rs"]
+        human["human.rs"]
+    end
+
+    subgraph bin["sweepings (bin, MIT)"]
+        main["main.rs"]
+        cli["cli.rs"]
+        report["report.rs"]
+    end
 
     main --> cli
     main --> apps
@@ -111,6 +121,7 @@ flowchart TD
     main --> clean
     main --> report
 
+    cli --> options
     cli --> human
     apps --> human
     leftover --> human
@@ -121,19 +132,21 @@ flowchart TD
     scan --> rules
     scan --> human
 
-    rules --> cli
+    rules --> options
     rules --> scan
     rules --> human
 
-    clean --> cli
+    clean --> options
     clean --> rules
     clean --> scan
     clean --> journal
     clean --> human
 
-    report --> cli
+    report --> options
+    report --> clean
     report --> rules
     report --> scan
+    report --> journal
     report --> human
 
     journal --> scan
@@ -142,27 +155,39 @@ flowchart TD
     class scan,rules cycle;
 ```
 
+**Ядро `sweepings-core` (lib, MIT):**
+
 | Модуль | LOC | Ответственность | Зависит от |
 |---|---:|---|---|
-| [main.rs](../src/main.rs) | 78 | точка входа, разрешение `root`, диспетчеризация команд | cli, apps, scan, clean, report |
-| [cli.rs](../src/cli.rs) | 279 | ручной парсер аргументов, `Options`, `HELP` | human |
-| [scan.rs](../src/scan.rs) | 405 | обход, фильтры, размеры; модель `Category`/`Candidate` | apps, leftover, rules, human |
-| [apps.rs](../src/apps.rs) | 334 | множество токенов установленных приложений | human |
-| [leftover.rs](../src/leftover.rs) | 260 | политика «это хвост?», системный denylist | human |
-| [rules.rs](../src/rules.rs) | 239 | каталог кэшей и политика удаления | cli, scan, human |
-| [clean.rs](../src/clean.rs) | 394 | план, dry-run, удаление, корзина | cli, rules, scan, journal, human |
-| [journal.rs](../src/journal.rs) | 81 | JSONL-журнал, best-effort | scan, human |
-| [report.rs](../src/report.rs) | 100 | таблица и JSON для `scan` | cli, rules, scan, human |
-| [human.rs](../src/human.rs) | 373 | размеры, возраст, имена, безопасность путей, права, JSON-escape | — |
+| [options.rs](../crates/core/src/options.rs) | 61 | `Command`, `Categories`, `Options` — конфигурация без argv | — |
+| [scan.rs](../crates/core/src/scan.rs) | 462 | обход, фильтры, размеры; модель `Category`/`Candidate` | apps, leftover, rules, human |
+| [apps.rs](../crates/core/src/apps.rs) | 334 | множество токенов установленных приложений | human |
+| [leftover.rs](../crates/core/src/leftover.rs) | 260 | политика «это хвост?», системный denylist | human |
+| [rules.rs](../crates/core/src/rules.rs) | 256 | каталог кэшей и политика удаления | options, scan, human |
+| [clean.rs](../crates/core/src/clean.rs) | 279 | `plan`/`execute`: удаление, корзина, журнал | options, rules, scan, journal, human |
+| [journal.rs](../crates/core/src/journal.rs) | 99 | JSONL-журнал, best-effort | scan, human |
+| [human.rs](../crates/core/src/human.rs) | 467 | размеры, возраст, имена, безопасность путей, права, JSON-escape | — |
 
-Две особенности видны прямо на графе:
+**CLI `sweepings` (bin, MIT):**
 
-- **Цикл `scan ↔ rules`** (выделен красным). `scan` использует `CACHE_RULES`,
-  `is_known_cache` и `category_enabled`; `rules` использует
-  `scan::Candidate` и `Category`. Для Rust это легально, но слоистость
-  размыта: модель данных живёт в «сканере», а политика зависит от сканера.
-  Вынос модели в `model.rs` разорвал бы цикл:
-  `scan → rules → model`, `scan → model`.
+| Модуль | LOC | Ответственность | Зависит от |
+|---|---:|---|---|
+| [main.rs](../src/main.rs) | 84 | точка входа, разрешение `root`, диспетчеризация | cli, apps, scan, clean, report |
+| [cli.rs](../src/cli.rs) | 224 | ручной парсер аргументов, `HELP` | options, human |
+| [report.rs](../src/report.rs) | 250 | таблица/JSON для `scan`, dry-run и результат `clean` | options, clean, rules, scan, journal, human |
+
+Итого 2 796 строк в коде (включая `lib.rs`), 2 238 из них — ядро.
+
+Три особенности видны на графе:
+
+- **Цикл `scan ↔ rules`** (выделен красным) остаётся внутри ядра. `scan`
+  использует `CACHE_RULES`, `is_known_cache` и `category_enabled`; `rules`
+  использует `scan::Candidate` и `Category`. Вынос модели в `model.rs`
+  разорвал бы цикл: `scan → rules → model`, `scan → model`.
+- **Ядро не печатает и не завершает процесс.** `clean::plan` и
+  `clean::execute` возвращают данные (`Execution`), а форматирование и
+  `process::exit` живут в CLI. Это и есть подготовка к GUI: тот же core можно
+  подключить к SwiftUI или вызвать через CLI JSON.
 - **`human` — это четыре модуля в одном:** форматирование и разбор
   (`human`, `parse_size`), имена (`normalize`), **безопасность путей**
   (`safe_target`), права доступа и JSON-escape. Самое нагруженное место
@@ -180,7 +205,7 @@ argv
       └─ scan::collect ──► Vec<Candidate> (по убыванию размера)
             ├─ Command::Scan ──► report::table / report::json
             └─ Command::Clean
-                  ├─ should_delete ──► planned
+                  ├─ clean::plan ──► planned
                   ├─ sort: trash → cache → leftover
                   ├─ без --yes ──► план (JSON или таблица)
                   └─ с --yes ──► execute
@@ -209,15 +234,15 @@ argv
 
 | Тип | Где | Роль |
 |---|---|---|
-| `Command` | [cli.rs](../src/cli.rs) | `Scan` или `Clean`; по умолчанию `Scan` |
-| `Categories` | cli.rs | три `bool`: какие категории включены |
-| `Options` | cli.rs | 12 полей: команда, `--json`, пороги, флаги, `root` |
-| `ParseError` | cli.rs | `Help` / `Version` / `Usage(String)` |
-| `Category` | [scan.rs](../src/scan.rs#L17) | `Leftover` / `Cache` / `Trash`; `as_str()` для UI, `id()` для JSON |
+| `Command` | [options.rs](../crates/core/src/options.rs) | `Scan` или `Clean`; по умолчанию `Scan` |
+| `Categories` | options.rs | три `bool`: какие категории включены |
+| `Options` | options.rs | 12 полей: команда, `--json`, пороги, флаги, `root` |
+| `ParseError` | [cli.rs](../src/cli.rs) | `Help` / `Version` / `Usage(String)` |
+| `Category` | [scan.rs](../crates/core/src/scan.rs#L17) | `Leftover` / `Cache` / `Trash`; `as_str()` для UI, `id()` для JSON |
 | `Spec` | scan.rs (приватный) | кандидат до измерения: путь, категория, `safe`, `note` |
-| `Candidate` | [scan.rs](../src/scan.rs#L42) | `Spec` + `bytes` + `modified` + `foreign_mount` |
-| `CacheRule` | [rules.rs](../src/rules.rs#L6) | статическая пара `(rel, label)` известного кэша |
-| `InstalledApps` | [apps.rs](../src/apps.rs#L40) | инкапсулированный `HashSet<String>` токенов |
+| `Candidate` | [scan.rs](../crates/core/src/scan.rs#L42) | `Spec` + `bytes` + `modified` + `foreign_mount` |
+| `CacheRule` | [rules.rs](../crates/core/src/rules.rs#L6) | статическая пара `(rel, label)` известного кэша |
+| `InstalledApps` | [apps.rs](../crates/core/src/apps.rs#L40) | инкапсулированный `HashSet<String>` токенов |
 
 Замечания:
 
@@ -267,7 +292,7 @@ stateDiagram-v2
 
 ## 7. Слой знаний
 
-### 7.1. Установленные приложения ([apps.rs](../src/apps.rs))
+### 7.1. Установленные приложения ([apps.rs](../crates/core/src/apps.rs))
 
 Источники: `/Applications`, `/System/Applications`, их `Utilities`,
 `$HOME/Applications`. Для каждого `.app` собираются:
@@ -277,7 +302,7 @@ stateDiagram-v2
   читается через `/usr/bin/defaults read`, XML — ручным поиском
   `CFBundleIdentifier`/`<string>`.
 
-Сопоставление ([token_matches](../src/apps.rs#L138)) — эвристики: равенство,
+Сопоставление ([token_matches](../crates/core/src/apps.rs#L138)) — эвристики: равенство,
 префикс кандидата (≥5), суффикс (≥3), префикс токена (≥5). Дополнительно
 проверяются варианты имени:
 
@@ -292,7 +317,7 @@ stateDiagram-v2
 **ложное «установлено» безопаснее ложного «хвост»**, поэтому переобобщение —
 намеренный компромисс.
 
-### 7.2. Политика хвостов ([leftover.rs](../src/leftover.rs))
+### 7.2. Политика хвостов ([leftover.rs](../crates/core/src/leftover.rs))
 
 Три уровня защиты имени:
 
@@ -300,7 +325,7 @@ stateDiagram-v2
    `CallHistoryDB`, `DiagnosticReports`, `Knowledge`, `IntelligenceFlow`…
 2. **Apple-префиксы** — `com.apple.*`, `org.apple.*`, `group.com.apple.*`,
    `group.org.apple.*`.
-3. **Динамическая сверка** ([system_tokens](../src/leftover.rs#L102)) —
+3. **Динамическая сверка** ([system_tokens](../crates/core/src/leftover.rs#L102)) —
    множество имён из `/System/Library/{Frameworks,PrivateFrameworks,LaunchAgents,LaunchDaemons}`,
    с правилом «демон = имя фреймворка + `d`» (`AskPermission` →
    `askpermissiond`). Строится лениво через `OnceLock` (~3 700 записей, один
@@ -315,11 +340,11 @@ stateDiagram-v2
 Порядок важен: системная проверка идёт **до** эвристик, чтобы `com.apple.*`
 не стал «хвостом» из-за отсутствия `.app`-бандла.
 
-### 7.3. Каталог кэшей и политика ([rules.rs](../src/rules.rs))
+### 7.3. Каталог кэшей и политика ([rules.rs](../crates/core/src/rules.rs))
 
 24 известных правила (`pip`, `npm`, `Homebrew`, `Firefox`, `Yandex`,
 `Xcode DerivedData`, `uv`, `Cargo registry`…). Политика удаления — чистая
-функция [should_delete](../src/rules.rs#L131):
+функция [should_delete](../crates/core/src/rules.rs#L131):
 
 | Категория | Флаг | Возраст | Действие по умолчанию |
 |---|---|---|---|
@@ -336,7 +361,7 @@ stateDiagram-v2
 
 ## 8. Сканирование
 
-Сканирование реализовано в [scan.rs](../src/scan.rs).
+Сканирование реализовано в [scan.rs](../crates/core/src/scan.rs).
 
 | Источник | Пути | Категория | Фильтры |
 |---|---|---|---|
@@ -358,7 +383,7 @@ State`, `HTTPStorages`, `Application Scripts`, `Logs`, `Preferences`.
 4. Применить `--min-size` (кроме корзины), собрать `Candidate`.
 5. Отсортировать по убыванию размера.
 
-Измерение ([path_size](../src/scan.rs#L305)) — итеративный обход со стеком,
+Измерение ([path_size](../crates/core/src/scan.rs#L305)) — итеративный обход со стеком,
 без рекурсии; симлинки пропускаются; суммируются длины файлов (не блоки, не
 hardlinks, не APFS-клоны). Одновременно сравнивается `st_dev` каждого
 каталога с устройством корня: если внутри есть смонтированный том, обход не
@@ -375,27 +400,31 @@ hardlinks, не APFS-клоны). Одновременно сравнивает�
 
 ## 9. Очистка
 
-Реализация — [clean.rs](../src/clean.rs).
+Реализация — [clean.rs](../crates/core/src/clean.rs) (`plan` и `execute`). Ядро разделяет
+планирование и выполнение и не печатает пользовательский вывод.
 
-1. `planned = candidates.filter(should_delete)`.
-2. Стабильная сортировка `order(category)`: trash (0) → cache (1) →
+1. [`plan`](../crates/core/src/clean.rs) отбирает кандидатов по
+   `should_delete` и стабильно сортирует: trash (0) → cache (1) →
    leftover (2). Внутри категории сохраняется порядок «по убыванию размера».
-3. Без `--yes` — dry-run: таблица или JSON; журнал не пишется.
-4. С `--yes` — последовательное исполнение:
-   - хвост без `--permanent` → [`move_to_trash`](../src/clean.rs#L245):
-     `safe_target` → `ensure_trash` (реальный каталог, канонически
-     `root/.Trash`, при создании `0700`) → `unique_destination`
+2. Без `--yes` CLI печатает план (таблица или JSON); журнал не пишется.
+3. С `--yes` — [`execute`](../crates/core/src/clean.rs) последовательно
+   выполняет план:
+   - хвост без `--permanent` → `move_to_trash`: `safe_target` →
+     `ensure_same_device_tree` → `ensure_trash` (реальный каталог,
+     канонически `root/.Trash`, при создании `0700`) → `unique_destination`
      (`Имя (n)`, до 10 000) → `rename`;
-   - иначе [`remove_candidate`](../src/clean.rs#L226): `safe_target` → для
-     корзины `empty_directory` (каталог остаётся), иначе
+   - иначе `remove_candidate`: `safe_target` → `ensure_same_device_tree` →
+     для корзины `empty_directory` (каталог остаётся), иначе
      `remove_dir_all`/`remove_file`.
-5. После каждой успешной мутации — `journal::record`.
-6. Ошибки аккумулируются, выполнение продолжается; в конце `exit 1`, если
-   были ошибки. JSON при этом уже напечатан.
+4. После каждой успешной мутации — `journal::record`.
+5. Ошибки аккумулируются в `Execution.errors`, выполнение продолжается.
+   `execute` не завершает процесс: CLI печатает результат и делает `exit 1`,
+   если ошибки есть.
 
-Перенос в корзину — это `rename` в пределах той же файловой системы; при
-`EXDEV` (корзина на другом томе) операция честно падает с ошибкой, а не
-копирует данные.
+`Execution` — граница для GUI: приложение получает списки `deleted`/`moved`,
+байты и ошибки, а не парсит stdout. Перенос в корзину — это `rename` в
+пределах той же файловой системы; при `EXDEV` (корзина на другом томе)
+операция честно падает с ошибкой, а не копирует данные.
 
 ---
 
@@ -404,14 +433,14 @@ hardlinks, не APFS-клоны). Одновременно сравнивает�
 | # | Инвариант | Реализация | Что защищает |
 |---|---|---|---|
 | 1 | Корень канонизирован и не `/` | `main` | случайный запуск от системного корня |
-| 2 | Удаление только в 13 разрешённых подкаталогах | [`allowed_roots`](../src/human.rs#L123), [`safe_target`](../src/human.rs#L236) | данные вне `~/Library`/`.cache`/`.npm`/`.cargo`/`.Trash`/`Library/Developer` |
-| 3 | Нет симлинков ни в одном компоненте пути | [`has_symlink_component`](../src/human.rs#L146), финальная проверка, канонизация | подмена каталога ссылкой на внешний диск |
+| 2 | Удаление только в 13 разрешённых подкаталогах | [`allowed_roots`](../crates/core/src/human.rs#L123), [`safe_target`](../crates/core/src/human.rs#L236) | данные вне `~/Library`/`.cache`/`.npm`/`.cargo`/`.Trash`/`Library/Developer` |
+| 3 | Нет симлинков ни в одном компоненте пути | [`has_symlink_component`](../crates/core/src/human.rs#L146), финальная проверка, канонизация | подмена каталога ссылкой на внешний диск |
 | 4 | Явное намерение | `--yes`, флаги категорий, возрастной порог | случайное удаление |
-| 5 | Обратимость хвостов | [`is_move`](../src/clean.rs#L214) | потеря данных при обычном `--leftovers` |
+| 5 | Обратимость хвостов | [`is_move`](../crates/core/src/clean.rs#L94) | потеря данных при обычном `--leftovers` |
 | 6 | Повторная проверка перед мутацией | `safe_target` в `move_to_trash`/`remove_candidate` | дрейф между сканом и удалением |
-| 7 | Корзина — настоящий каталог `root/.Trash` | [`ensure_trash`](../src/clean.rs#L260) | перенос «в никуда» через подменённый `.Trash` |
-| 8 | Журнал приватен и не идёт по симлинкам | `0600`/`0700` и отказ от симлинков в [journal.rs](../src/journal.rs) | утечка путей и запись в чужой файл |
-| 9 | Нет путей и вложенных каталогов на других томах | [`ensure_same_device_tree`](../src/human.rs#L191), [`same_device`](../src/human.rs#L178) | удаление данных смонтированного тома |
+| 7 | Корзина — настоящий каталог `root/.Trash` | [`ensure_trash`](../crates/core/src/clean.rs#L140) | перенос «в никуда» через подменённый `.Trash` |
+| 8 | Журнал приватен и не идёт по симлинкам | `0600`/`0700` и отказ от симлинков в [journal.rs](../crates/core/src/journal.rs) | утечка путей и запись в чужой файл |
+| 9 | Нет путей и вложенных каталогов на других томах | [`ensure_same_device_tree`](../crates/core/src/human.rs#L191), [`same_device`](../crates/core/src/human.rs#L178) | удаление данных смонтированного тома |
 
 **Модель угроз.** Защищаемся от ошибок пользователя, устаревших эвристик,
 симлинк-трюков и смонтированных томов (сверка `st_dev` по всему дереву
@@ -453,7 +482,8 @@ Dry-run не пишет журнал.
 
 | Уровень | Кол-во | Где | Что проверяет |
 |---|---:|---|---|
-| Unit | 40 | `#[cfg(test)]` в модулях | парсинг аргументов, размеры/возраст, `safe_target` и другой том, политику хвостов и кэшей, `token_matches`, `unique_destination`, права |
+| Unit (core) | 34 | `#[cfg(test)]` в `crates/core` | размеры/возраст, `safe_target` и другой том, политику хвостов и кэшей, `token_matches`, `unique_destination`, права |
+| Unit (CLI) | 6 | `#[cfg(test)]` в `src/cli.rs` | парсинг аргументов, категории, `--dry-run` |
 | Integration | 20 | [tests/cli.rs](../tests/cli.rs) | чёрный ящик через бинарь и `--root`: scan/clean, dry-run, корзина, симлинки (включая журнал), журнал, JSON, exit code, права |
 
 Шов тестируемости — **`--root`**: весь файловый мир подменяется фикстурой,
@@ -475,10 +505,11 @@ Dry-run не пишет журнал.
 ## 13. Сборка, CI, производительность
 
 - Rust 2021, `rust-version = 1.70` (на этой границе появился `OnceLock`),
-  без зависимостей.
+  без внешних зависимостей (внутри workspace — `sweepings-core`).
 - Release: `lto = true`, `codegen-units = 1`, `strip = true` → ≈525 КиБ.
-- CI: macOS, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test --locked`, `cargo build --release --locked`.
+- CI: macOS, `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace --locked`, `cargo build --workspace --release --locked`.
 - Сканирование: O(файлов в кандидатах); измерение параллельное; обход
   корзины читается дважды (проверка непустоты + размер).
 - `canonicalize` вызывается многократно (в `collect` и `clean`), список
@@ -487,6 +518,8 @@ Dry-run не пишет журнал.
 - `InstalledApps::load` может запускать `defaults` на каждый бинарный plist;
   динамический системный набор читается один раз на процесс.
 - Нет кэша между запусками, прогресса и отмены: корректность важнее скорости.
+- Публикация: сначала `sweepings-core`, затем `sweepings` — path-зависимость
+  при `cargo publish` заменяется версией из crates.io.
 
 ---
 
@@ -501,6 +534,7 @@ Dry-run не пишет журнал.
 | Один `collect` для scan/clean | согласованность | `clean` не может «дособрать» данные |
 | Переобобщение эвристик | меньше риск удалить чужое | часть хвостов не распознаётся |
 | `--root` | тесты и прогон на копии | не изолирует `/Applications` и `/System` |
+| Ядро-библиотека (`sweepings-core`) | общий код для CLI и будущего GUI | отдельный крейт и граница API |
 | Проверка `st_dev` | смонтированные тома не удаляются | дополнительный обход каталогов перед удалением |
 
 ---
@@ -512,11 +546,11 @@ Dry-run не пишет журнал.
 
 | Что меняем | Файл | Не забыть |
 |---|---|---|
-| Новое правило кэша | [rules.rs](../src/rules.rs) | путь должен входить в `allowed_roots`, иначе `safe_target` молча отбросит кандидата |
-| Новый каталог хвостов | [scan.rs](../src/scan.rs) (`LEFTOVER_DIRS`) | добавить в `human::allowed_roots` |
-| Новое системное имя | [leftover.rs](../src/leftover.rs) (`SYSTEM_NAMES`) | тест в `leftover::tests` |
-| Новый флаг | [cli.rs](../src/cli.rs) | `Options`, политика в `rules`/`clean`, `HELP` и README, тесты |
-| Новое поле JSON | `report.rs`/`clean.rs` | описание схемы и тест |
+| Новое правило кэша | [rules.rs](../crates/core/src/rules.rs) | путь должен входить в `allowed_roots`, иначе `safe_target` молча отбросит кандидата |
+| Новый каталог хвостов | [scan.rs](../crates/core/src/scan.rs) (`LEFTOVER_DIRS`) | добавить в `human::allowed_roots` |
+| Новое системное имя | [leftover.rs](../crates/core/src/leftover.rs) (`SYSTEM_NAMES`) | тест в `leftover::tests` |
+| Новый флаг | [cli.rs](../src/cli.rs) + [options.rs](../crates/core/src/options.rs) | поле в `Options`, политика в `rules`/`clean`, `HELP` и README, тесты |
+| Новое поле JSON | `src/report.rs` (и `Execution` в core) | описание схемы и тест |
 | Новый каталог поиска кэшей | `CACHE_DIRS` | `allowed_roots` |
 
 ---
@@ -525,7 +559,7 @@ Dry-run не пишет журнал.
 
 **Сильные стороны:**
 
-1. Минимализм: 2,7k строк, zero-dep, zero-`unsafe`, один бинарь.
+1. Минимализм: 2,8k строк, zero-dep, zero-`unsafe`, один бинарь; ядро отделено от CLI.
 2. Безопасность централизована (`safe_target`, `ensure_same_device_tree`) и
    применена в глубину.
 3. Чистая политика → дешёвые и быстрые юнит-тесты.
@@ -536,7 +570,7 @@ Dry-run не пишет журнал.
 
 | # | Долг | Влияние | Решение |
 |---|---|---|---|
-| 1 | Цикл `scan ↔ rules`, модель в сканере | размытые слои, сложнее расширять | вынести `model.rs` (`Category`, `Candidate`, `Spec`); `journal` принимает `&str` id |
+| 1 | Внутри ядра остаётся цикл `scan ↔ rules`, модель живёт в сканере | сложнее расширять; ядро уже вынесено | вынести `model.rs` (`Category`, `Candidate`, `Spec`); `journal` принимает `&str` id |
 | 2 | Дублирование системных знаний в `apps` и `leftover` | уже приводило к пропуску `group.com.apple.*` | единый `system.rs`: Apple-префиксы, динамические токены, denylist |
 | 3 | `human` смешивает форматирование и безопасность | риск при правках | `units.rs`, `paths.rs`, `json.rs`, `fsutil.rs` |
 | 4 | Нет диагностики пропусков | непонятно, почему элемент не удалён | `--verbose` или поле `skipped` с причиной |

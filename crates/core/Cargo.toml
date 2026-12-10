@@ -1,0 +1,16 @@
+[package]
+name = "sweepings-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Ядро sweepings: обход, политика и безопасная очистка macOS"
+license = "MIT"
+readme = "README.md"
+keywords = ["macos", "cleanup", "cache", "filesystem"]
+categories = ["filesystem", "command-line-utilities"]
+
+[lib]
+name = "sweepings_core"
+path = "src/lib.rs"
+
+[dependencies]

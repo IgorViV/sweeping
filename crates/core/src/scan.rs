@@ -8,9 +8,9 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use crate::apps::InstalledApps;
-use crate::cli::Options;
 use crate::human::{device_id, safe_target, same_device};
 use crate::leftover::is_plausible_leftover;
+use crate::options::Options;
 use crate::rules::{category_enabled, is_known_cache, CACHE_RULES};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

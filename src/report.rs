@@ -1,11 +1,13 @@
-//! Вывод результатов: таблица и JSON.
+//! Вывод результатов CLI: таблица и JSON.
 
 use std::path::Path;
 
-use crate::cli::Options;
-use crate::human::{display_path, format_age, human, objects, pad, pad_left};
-use crate::rules::{action_label, should_delete};
-use crate::scan::{Candidate, Category};
+use sweepings_core::clean::{is_move, Execution};
+use sweepings_core::human::{display_path, escape_json, format_age, human, objects, pad, pad_left};
+use sweepings_core::journal;
+use sweepings_core::rules::{action_label, should_delete};
+use sweepings_core::scan::{Candidate, Category};
+use sweepings_core::Options;
 
 fn totals(candidates: &[Candidate], options: &Options) -> (u64, u64) {
     let total: u64 = candidates.iter().map(|candidate| candidate.bytes).sum();
@@ -35,7 +37,7 @@ pub fn table(root: &Path, candidates: &[Candidate], options: &Options) {
     );
     println!("{}", "-".repeat(100));
     for candidate in candidates {
-        let age = crate::human::age_days(candidate.modified);
+        let age = sweepings_core::human::age_days(candidate.modified);
         println!(
             "{} {} {} {}  {}",
             pad(candidate.category.as_str(), 9),
@@ -78,24 +80,171 @@ pub fn json(root: &Path, candidates: &[Candidate], options: &Options) {
         .map(|candidate| {
             format!(
                 "{{\"path\":\"{}\",\"category\":\"{}\",\"safe\":{},\"foreign_mount\":{},\"bytes\":{},\"age_days\":{},\"deletable\":{},\"action\":\"{}\",\"note\":\"{}\"}}",
-                crate::human::escape_json(&display_path(root, &candidate.path)),
+                escape_json(&display_path(root, &candidate.path)),
                 candidate.category.id(),
                 candidate.safe,
                 candidate.foreign_mount,
                 candidate.bytes,
-                crate::human::age_days(candidate.modified),
+                sweepings_core::human::age_days(candidate.modified),
                 should_delete(candidate, options),
-                crate::human::escape_json(action_label(candidate, options)),
-                crate::human::escape_json(&candidate.note)
+                escape_json(action_label(candidate, options)),
+                escape_json(&candidate.note)
             )
         })
         .collect();
     println!(
         "{{\"root\":\"{}\",\"min_size\":{},\"total_bytes\":{},\"deletable_bytes\":{},\"candidates\":[{}]}}",
-        crate::human::escape_json(&root.display().to_string()),
+        escape_json(&root.display().to_string()),
         options.min_size,
         total,
         deletable,
         items.join(",")
     );
+}
+
+/// План очистки без выполнения (dry-run).
+pub fn clean_dry_run(root: &Path, planned: &[&Candidate], options: &Options) {
+    let planned_bytes: u64 = planned.iter().map(|candidate| candidate.bytes).sum();
+    let planned_moved_bytes: u64 = planned
+        .iter()
+        .filter(|candidate| is_move(candidate, options))
+        .map(|candidate| candidate.bytes)
+        .sum();
+    let planned_moved_count = planned
+        .iter()
+        .filter(|candidate| is_move(candidate, options))
+        .count();
+    let planned_deleted_count = planned.len() - planned_moved_count;
+    let planned_deleted_bytes = planned_bytes - planned_moved_bytes;
+
+    if options.json {
+        let items: Vec<String> = planned
+            .iter()
+            .map(|candidate| {
+                format!(
+                    "{{\"path\":\"{}\",\"category\":\"{}\",\"bytes\":{},\"action\":\"{}\"}}",
+                    escape_json(&display_path(root, &candidate.path)),
+                    candidate.category.id(),
+                    candidate.bytes,
+                    escape_json(action_label(candidate, options))
+                )
+            })
+            .collect();
+        println!(
+            "{{\"dry_run\":true,\"planned_count\":{},\"planned_bytes\":{},\"planned_deleted_count\":{},\"planned_deleted_bytes\":{},\"planned_moved_count\":{},\"planned_moved_bytes\":{},\"journal\":\"{}\",\"planned\":[{}]}}",
+            planned.len(),
+            planned_bytes,
+            planned_deleted_count,
+            planned_deleted_bytes,
+            planned_moved_count,
+            planned_moved_bytes,
+            escape_json(&display_path(root, &journal::path(root))),
+            items.join(",")
+        );
+        return;
+    }
+
+    if planned.is_empty() {
+        println!("Нечего удалять с текущими флагами.");
+        println!(
+            "Посмотрите `sweepings scan` и добавьте нужные флаги: --leftovers, --all-caches, --trash."
+        );
+        return;
+    }
+    println!(
+        "Пробный прогон: будет удалено {} {} ({}), перемещено в корзину {} {} ({}).",
+        planned_deleted_count,
+        objects(planned_deleted_count as u64),
+        human(planned_deleted_bytes),
+        planned_moved_count,
+        objects(planned_moved_count as u64),
+        human(planned_moved_bytes)
+    );
+    for candidate in planned {
+        println!(
+            "  {}  {}  {}",
+            pad(action_label(candidate, options), 12),
+            pad_left(&human(candidate.bytes), 9),
+            display_path(root, &candidate.path)
+        );
+    }
+    println!("\nНичего не удалено. Для удаления добавьте --yes.");
+}
+
+/// Результат выполненной очистки.
+pub fn clean_result(root: &Path, execution: &Execution, options: &Options) {
+    let deleted: Vec<String> = execution
+        .deleted
+        .iter()
+        .map(|path| display_path(root, path))
+        .collect();
+    let moved: Vec<(String, String)> = execution
+        .moved
+        .iter()
+        .map(|(source, destination)| (display_path(root, source), display_path(root, destination)))
+        .collect();
+
+    if options.json {
+        let deleted_json: Vec<String> = deleted
+            .iter()
+            .map(|path| format!("\"{}\"", escape_json(path)))
+            .collect();
+        let moved_json: Vec<String> = moved
+            .iter()
+            .map(|(source, destination)| {
+                format!(
+                    "{{\"path\":\"{}\",\"trash\":\"{}\"}}",
+                    escape_json(source),
+                    escape_json(destination)
+                )
+            })
+            .collect();
+        let errors_json: Vec<String> = execution
+            .errors
+            .iter()
+            .map(|error| format!("\"{}\"", escape_json(error)))
+            .collect();
+        println!(
+            "{{\"dry_run\":false,\"deleted_count\":{},\"moved_count\":{},\"freed_bytes\":{},\"moved_bytes\":{},\"journal\":\"{}\",\"deleted\":[{}],\"moved\":[{}],\"errors\":[{}]}}",
+            execution.deleted.len(),
+            execution.moved.len(),
+            execution.freed_bytes,
+            execution.moved_bytes,
+            escape_json(&display_path(root, &journal::path(root))),
+            deleted_json.join(","),
+            moved_json.join(","),
+            errors_json.join(",")
+        );
+        return;
+    }
+
+    println!(
+        "Удалено: {} {}, освобождено {}.",
+        execution.deleted.len(),
+        objects(execution.deleted.len() as u64),
+        human(execution.freed_bytes)
+    );
+    for path in &deleted {
+        println!("  - {path}");
+    }
+    if !moved.is_empty() {
+        println!(
+            "Перемещено в корзину: {} {}, {} (место освободится после `sweepings clean --trash --yes`).",
+            moved.len(),
+            objects(moved.len() as u64),
+            human(execution.moved_bytes)
+        );
+        for (source, destination) in &moved {
+            println!("  {source} -> {destination}");
+        }
+    }
+    if !execution.deleted.is_empty() || !execution.moved.is_empty() {
+        println!("Журнал: {}", display_path(root, &journal::path(root)));
+    }
+    if !execution.errors.is_empty() {
+        eprintln!("\nОшибки ({}):", execution.errors.len());
+        for error in &execution.errors {
+            eprintln!("  ! {error}");
+        }
+    }
 }

@@ -8,9 +8,9 @@
 Нужен Rust 1.70+ (MSRV) и macOS. Перед PR:
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 cargo build --release
 ```
 
