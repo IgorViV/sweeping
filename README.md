@@ -67,7 +67,7 @@ cargo build --release
 | Категория | Источники | Действие |
 |---|---|---|
 | `хвост` | `~/Library/Application Support`, `Containers`, `Logs`, `Preferences`, `Saved Application State`, `HTTPStorages`, `Application Scripts` — записи, для которых не нашлось установленного приложения | только `--leftovers` **и** возраст ≥ `--older-than` (по умолчанию 30 дней). По умолчанию — в `~/.Trash`, с `--permanent` — сразу |
-| `кэш` | известные кэши из `src/rules.rs` (`pip`, `npm`, `Homebrew`, `Firefox`, `Yandex`, `Xcode DerivedData`, …) | по умолчанию: только известные (безопасные) |
+| `кэш` | известные кэши из `crates/core/src/rules.rs` (`pip`, `npm`, `Homebrew`, `Firefox`, `Yandex`, `Xcode DerivedData`, …) | по умолчанию: только известные (безопасные) |
 | `кэш` (неклассифицированный) | остальное в `~/Library/Caches` и `~/.cache` | только `--all-caches` |
 | `корзина` | `~/.Trash` | только `--trash` (очищается содержимое, сам каталог остаётся; порог `--min-size` к корзине не применяется); обрабатывается до перемещения хвостов |
 
@@ -153,7 +153,7 @@ cargo build --release
 
 ## Как добавить свой кэш
 
-Дописать правило в `src/rules.rs`:
+Дописать правило в `crates/core/src/rules.rs`:
 
 ```rust
 CacheRule { rel: "Library/Caches/my-tool", label: "My Tool" },
@@ -164,9 +164,9 @@ CacheRule { rel: "Library/Caches/my-tool", label: "My Tool" },
 ## Тесты
 
 ```sh
-cargo test
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 Покрыто: разбор аргументов, размеры, возраст и склонение, защита путей
@@ -177,11 +177,10 @@ cargo clippy --all-targets -- -D warnings
 `HOME`/`/`, `--min-size`, каталог `zoom.us` установленного приложения,
 симлинки журнала и пути на другом томе.
 
-Структура: `src/cli.rs` (флаги), `src/scan.rs` (обход и размеры),
-`src/apps.rs` (установленные приложения), `src/leftover.rs` (политика
-«хвостов»), `src/rules.rs` (правила и политика удаления), `src/clean.rs`
-(удаление/перемещение), `src/journal.rs` (журнал), `src/report.rs`
-(таблица/JSON), `src/human.rs` (размеры, возраст, безопасность путей).
+Структура: ядро-библиотека `crates/core/src/` (`scan`, `apps`, `leftover`,
+`rules`, `clean`, `journal`, `human`, `options`) и тонкий CLI: `src/main.rs`
+(оркестрация), `src/cli.rs` (флаги), `src/report.rs` (таблица/JSON).
+GUI-приложение сможет использовать `sweepings-core` напрямую.
 
 Подробный разбор архитектуры — диаграммы, модель данных, инварианты
 безопасности и известные долги — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

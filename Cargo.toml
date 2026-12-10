@@ -13,9 +13,14 @@ categories = ["command-line-utilities", "filesystem"]
 name = "sweepings"
 path = "src/main.rs"
 
+[dependencies]
+sweepings-core = { path = "crates/core", version = "0.1.0" }
+
+[workspace]
+members = ["crates/core"]
+resolver = "2"
+
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
-
-[dependencies]

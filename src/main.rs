@@ -3,17 +3,12 @@
 //! Ищет данные неустановленных приложений и кэши, показывает размеры и
 //! удаляет только по явному подтверждению (`--yes`) и в разрешённых каталогах.
 
-mod apps;
-mod clean;
 mod cli;
-mod human;
-mod journal;
-mod leftover;
 mod report;
-mod rules;
-mod scan;
 
 use std::path::{Path, PathBuf};
+
+use sweepings_core::{clean, scan, Command, InstalledApps};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -55,18 +50,29 @@ fn main() {
         std::process::exit(2);
     }
 
-    let apps = apps::InstalledApps::load(&root);
+    let apps = InstalledApps::load(&root);
     let candidates = scan::collect(&root, &apps, &options);
 
     match options.command {
-        cli::Command::Scan => {
+        Command::Scan => {
             if options.json {
                 report::json(&root, &candidates, &options);
             } else {
                 report::table(&root, &candidates, &options);
             }
         }
-        cli::Command::Clean => clean::run(&root, &candidates, &options),
+        Command::Clean => {
+            let planned = clean::plan(&candidates, &options);
+            if !options.yes {
+                report::clean_dry_run(&root, &planned, &options);
+                return;
+            }
+            let execution = clean::execute(&root, &planned, &options);
+            report::clean_result(&root, &execution, &options);
+            if execution.has_errors() {
+                std::process::exit(1);
+            }
+        }
     }
 }
 
