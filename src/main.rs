@@ -51,18 +51,18 @@ fn main() {
     }
 
     let apps = InstalledApps::load(&root);
-    let candidates = scan::collect(&root, &apps, &options);
+    let scan_result = scan::collect(&root, &apps, &options);
 
     match options.command {
         Command::Scan => {
             if options.json {
-                report::json(&root, &candidates, &options);
+                report::json(&root, &scan_result, &options);
             } else {
-                report::table(&root, &candidates, &options);
+                report::table(&root, &scan_result, &options);
             }
         }
         Command::Clean => {
-            let planned = clean::plan(&candidates, &options);
+            let planned = clean::plan(&scan_result.candidates, &options);
             if !options.yes {
                 report::clean_dry_run(&root, &planned, &options);
                 return;

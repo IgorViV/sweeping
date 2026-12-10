@@ -62,6 +62,9 @@ cargo build --release
 `--category` ограничивает и `scan`, и `clean`: `leftovers`, `caches`, `trash`
 (можно списком через запятую).
 
+Схема JSON (`schema_version`, `skipped[]` с причинами, журнал) и правила
+совместимости — в [docs/JSON.md](docs/JSON.md).
+
 ## Что и как ищется
 
 | Категория | Источники | Действие |
@@ -132,7 +135,7 @@ cargo build --release
 Пример строки:
 
 ```json
-{"time":1796200000,"action":"move_to_trash","category":"leftover","path":"/Users/me/Library/Application Support/Gone","bytes":123456,"destination":"/Users/me/.Trash/Gone"}
+{"schema_version":1,"time":1796200000,"action":"move_to_trash","category":"leftover","path":"/Users/me/Library/Application Support/Gone","bytes":123456,"destination":"/Users/me/.Trash/Gone"}
 ```
 
 Ограничения:
@@ -175,7 +178,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 кэшей, перемещение хвостов в корзину, `--permanent`, очистка корзины (в том
 числе меньше `--min-size`), журнал и его права, JSON exit code, запрет
 `HOME`/`/`, `--min-size`, каталог `zoom.us` установленного приложения,
-симлинки журнала и пути на другом томе.
+симлинки журнала и пути на другом томе, JSON-контракт (`schema_version`,
+`skipped` и причины).
 
 Структура: ядро-библиотека `crates/core/src/` (`scan`, `apps`, `leftover`,
 `rules`, `clean`, `journal`, `human`, `options`) и тонкий CLI: `src/main.rs`

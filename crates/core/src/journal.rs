@@ -37,7 +37,8 @@ pub fn record(
         None => String::new(),
     };
     let line = format!(
-        "{{\"time\":{},\"action\":\"{}\",\"category\":\"{}\",\"path\":\"{}\",\"bytes\":{}{}}}\n",
+        "{{\"schema_version\":{},\"time\":{},\"action\":\"{}\",\"category\":\"{}\",\"path\":\"{}\",\"bytes\":{}{}}}\n",
+        crate::JSON_SCHEMA_VERSION,
         now_seconds(),
         escape_json(action),
         category.id(),

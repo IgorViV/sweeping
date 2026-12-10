@@ -6,8 +6,8 @@ use sweepings_core::clean::{is_move, Execution};
 use sweepings_core::human::{display_path, escape_json, format_age, human, objects, pad, pad_left};
 use sweepings_core::journal;
 use sweepings_core::rules::{action_label, should_delete};
-use sweepings_core::scan::{Candidate, Category};
-use sweepings_core::Options;
+use sweepings_core::scan::{Candidate, Category, ScanResult};
+use sweepings_core::{Options, JSON_SCHEMA_VERSION};
 
 fn totals(candidates: &[Candidate], options: &Options) -> (u64, u64) {
     let total: u64 = candidates.iter().map(|candidate| candidate.bytes).sum();
@@ -19,12 +19,19 @@ fn totals(candidates: &[Candidate], options: &Options) -> (u64, u64) {
     (total, deletable)
 }
 
-pub fn table(root: &Path, candidates: &[Candidate], options: &Options) {
+pub fn table(root: &Path, result: &ScanResult, options: &Options) {
+    let candidates = &result.candidates;
     if candidates.is_empty() {
         println!(
             "Кандидатов не найдено (минимальный размер {}).",
             human(options.min_size)
         );
+        if !result.skipped.is_empty() {
+            println!(
+                "Пропущено: {} (причины — в `--json`).",
+                result.skipped.len()
+            );
+        }
         return;
     }
     let (total, deletable) = totals(candidates, options);
@@ -64,6 +71,12 @@ pub fn table(root: &Path, candidates: &[Candidate], options: &Options) {
     if deletable < total {
         println!("Остальное: добавьте --leftovers, --all-caches или --trash (см. --help).");
     }
+    if !result.skipped.is_empty() {
+        println!(
+            "Пропущено: {} (причины — в `--json`).",
+            result.skipped.len()
+        );
+    }
     if candidates.iter().any(|candidate| {
         candidate.category == Category::Leftover
             && should_delete(candidate, options)
@@ -73,7 +86,8 @@ pub fn table(root: &Path, candidates: &[Candidate], options: &Options) {
     }
 }
 
-pub fn json(root: &Path, candidates: &[Candidate], options: &Options) {
+pub fn json(root: &Path, result: &ScanResult, options: &Options) {
+    let candidates = &result.candidates;
     let (total, deletable) = totals(candidates, options);
     let items: Vec<String> = candidates
         .iter()
@@ -92,13 +106,37 @@ pub fn json(root: &Path, candidates: &[Candidate], options: &Options) {
             )
         })
         .collect();
+    let skipped: Vec<String> = result
+        .skipped
+        .iter()
+        .map(|entry| {
+            let mut fields = vec![
+                format!(
+                    "\"path\":\"{}\"",
+                    escape_json(&display_path(root, &entry.path))
+                ),
+                format!("\"category\":\"{}\"", entry.category.id()),
+                format!("\"reason\":\"{}\"", entry.reason.id()),
+            ];
+            if let Some(bytes) = entry.bytes {
+                fields.push(format!("\"bytes\":{bytes}"));
+            }
+            if let Some(detail) = &entry.detail {
+                fields.push(format!("\"detail\":\"{}\"", escape_json(detail)));
+            }
+            format!("{{{}}}", fields.join(","))
+        })
+        .collect();
     println!(
-        "{{\"root\":\"{}\",\"min_size\":{},\"total_bytes\":{},\"deletable_bytes\":{},\"candidates\":[{}]}}",
+        "{{\"schema_version\":{},\"root\":\"{}\",\"min_size\":{},\"total_bytes\":{},\"deletable_bytes\":{},\"skipped_count\":{},\"candidates\":[{}],\"skipped\":[{}]}}",
+        JSON_SCHEMA_VERSION,
         escape_json(&root.display().to_string()),
         options.min_size,
         total,
         deletable,
-        items.join(",")
+        result.skipped.len(),
+        items.join(","),
+        skipped.join(",")
     );
 }
 
@@ -131,7 +169,8 @@ pub fn clean_dry_run(root: &Path, planned: &[&Candidate], options: &Options) {
             })
             .collect();
         println!(
-            "{{\"dry_run\":true,\"planned_count\":{},\"planned_bytes\":{},\"planned_deleted_count\":{},\"planned_deleted_bytes\":{},\"planned_moved_count\":{},\"planned_moved_bytes\":{},\"journal\":\"{}\",\"planned\":[{}]}}",
+            "{{\"schema_version\":{},\"dry_run\":true,\"planned_count\":{},\"planned_bytes\":{},\"planned_deleted_count\":{},\"planned_deleted_bytes\":{},\"planned_moved_count\":{},\"planned_moved_bytes\":{},\"journal\":\"{}\",\"planned\":[{}]}}",
+            JSON_SCHEMA_VERSION,
             planned.len(),
             planned_bytes,
             planned_deleted_count,
@@ -205,7 +244,8 @@ pub fn clean_result(root: &Path, execution: &Execution, options: &Options) {
             .map(|error| format!("\"{}\"", escape_json(error)))
             .collect();
         println!(
-            "{{\"dry_run\":false,\"deleted_count\":{},\"moved_count\":{},\"freed_bytes\":{},\"moved_bytes\":{},\"journal\":\"{}\",\"deleted\":[{}],\"moved\":[{}],\"errors\":[{}]}}",
+            "{{\"schema_version\":{},\"dry_run\":false,\"deleted_count\":{},\"moved_count\":{},\"freed_bytes\":{},\"moved_bytes\":{},\"journal\":\"{}\",\"deleted\":[{}],\"moved\":[{}],\"errors\":[{}]}}",
+            JSON_SCHEMA_VERSION,
             execution.deleted.len(),
             execution.moved.len(),
             execution.freed_bytes,
