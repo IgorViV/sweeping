@@ -156,24 +156,47 @@ fn token_matches(token: &str, candidate: &str) -> bool {
     false
 }
 
+/// Насколько глубоко заходить в подкаталоги `/Applications`: вендорские
+/// папки вроде `Adobe Photoshop 2024/` содержат `.app` на первом уровне.
+/// Внутрь `.app` не заходим.
+const MAX_APP_DIR_DEPTH: usize = 2;
+
 fn collect_apps(dir: &Path, tokens: &mut HashSet<String>) {
+    collect_apps_at(dir, tokens, 0);
+}
+
+fn collect_apps_at(dir: &Path, tokens: &mut HashSet<String>, depth: usize) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => return,
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().map(|ext| ext != "app").unwrap_or(true) {
+        let is_app = path
+            .extension()
+            .map(|ext| ext.eq_ignore_ascii_case("app"))
+            .unwrap_or(false);
+        if is_app {
+            if let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) {
+                add_token(tokens, name, 3);
+            }
+            if let Some(identifier) = bundle_id(&path) {
+                add_token(tokens, &identifier, 4);
+                for part in identifier.split('.') {
+                    add_token(tokens, part, 4);
+                }
+            }
             continue;
         }
-        if let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) {
-            add_token(tokens, name, 3);
+        if depth >= MAX_APP_DIR_DEPTH {
+            continue;
         }
-        if let Some(identifier) = bundle_id(&path) {
-            add_token(tokens, &identifier, 4);
-            for part in identifier.split('.') {
-                add_token(tokens, part, 4);
-            }
+        if entry
+            .file_type()
+            .map(|file_type| file_type.is_dir())
+            .unwrap_or(false)
+        {
+            collect_apps_at(&path, tokens, depth + 1);
         }
     }
 }
@@ -251,8 +274,8 @@ mod tests {
         dir
     }
 
-    fn write_app(root: &Path, name: &str, identifier: &str) {
-        let contents = root.join(format!("Applications/{name}.app/Contents"));
+    fn write_app_at(root: &Path, relative: &str, identifier: &str) {
+        let contents = root.join(relative).join("Contents");
         fs::create_dir_all(&contents).unwrap();
         fs::write(
             contents.join("Info.plist"),
@@ -264,6 +287,10 @@ mod tests {
             ),
         )
         .unwrap();
+    }
+
+    fn write_app(root: &Path, name: &str, identifier: &str) {
+        write_app_at(root, &format!("Applications/{name}.app"), identifier);
     }
 
     #[test]
@@ -319,6 +346,16 @@ mod tests {
         tokens.insert("visualstudiocode".to_string());
         let apps = InstalledApps { tokens };
         assert!(apps.is_installed("Code"));
+    }
+
+    #[test]
+    fn loads_nested_apps_from_fixture() {
+        let root = unique_dir("nested");
+        write_app_at(&root, "Applications/Vendor/Nested.app", "com.vendor.nested");
+        let apps = InstalledApps::load(&root);
+        assert!(apps.is_installed("Nested"));
+        assert!(apps.is_installed("com.vendor.nested"));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

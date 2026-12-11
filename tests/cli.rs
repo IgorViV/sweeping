@@ -42,8 +42,8 @@ fn write_file(path: &Path, size: usize) {
     fs::write(path, vec![b'x'; size]).unwrap();
 }
 
-fn write_app(root: &Path, name: &str, identifier: &str) {
-    let contents = root.join(format!("Applications/{name}.app/Contents"));
+fn write_app_at(root: &Path, relative: &str, identifier: &str) {
+    let contents = root.join(relative).join("Contents");
     fs::create_dir_all(&contents).unwrap();
     fs::write(
         contents.join("Info.plist"),
@@ -55,6 +55,10 @@ fn write_app(root: &Path, name: &str, identifier: &str) {
         ),
     )
     .unwrap();
+}
+
+fn write_app(root: &Path, name: &str, identifier: &str) {
+    write_app_at(root, &format!("Applications/{name}.app"), identifier);
 }
 
 fn run_root(root: &Path, args: &[&str]) -> Output {
@@ -420,6 +424,31 @@ fn missing_root_is_an_error() {
 }
 
 #[test]
+fn root_must_be_a_directory() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let output = run_root(&file, &["scan"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("не каталог"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn warns_about_ignored_flags() {
+    let fixture = Fixture::new();
+
+    let scan = fixture.run(&["scan", "--yes"]);
+    assert!(scan.status.success(), "{}", stderr(&scan));
+    assert!(stderr(&scan).contains("--yes"), "{}", stderr(&scan));
+
+    let clean = fixture.run(&["clean", "--yes", "--permanent"]);
+    assert!(clean.status.success(), "{}", stderr(&clean));
+    assert!(stderr(&clean).contains("--permanent"), "{}", stderr(&clean));
+}
+
+#[test]
 fn root_slash_is_rejected() {
     let output = Command::new(binary())
         .args(["--root", "/", "scan"])
@@ -496,6 +525,46 @@ fn installed_app_with_dotted_dir_is_not_a_leftover() {
     assert!(
         fixture.path("Library/Application Support/zoom.us").exists(),
         "данные установленного Zoom не должны удаляться"
+    );
+}
+
+#[test]
+fn nested_app_is_not_a_leftover() {
+    let fixture = Fixture::new();
+    write_app_at(
+        &fixture.root,
+        "Applications/Vendor/Nested.app",
+        "com.vendor.nested",
+    );
+    write_file(
+        &fixture
+            .path("Library/Application Support/NestedData")
+            .join("data.bin"),
+        2 * 1024 * 1024,
+    );
+
+    let scan = fixture.run(&["scan", "--category", "leftovers", "--json"]);
+    assert!(scan.status.success(), "{}", stderr(&scan));
+    let json = stdout(&scan);
+    assert!(
+        !json_array(&json, "candidates").contains("NestedData"),
+        "данные вложенного установленного приложения не должны быть хвостом: {json}"
+    );
+
+    let clean = fixture.run(&[
+        "clean",
+        "--yes",
+        "--leftovers",
+        "--older-than",
+        "0",
+        "--json",
+    ]);
+    assert!(clean.status.success(), "{}", stderr(&clean));
+    assert!(
+        fixture
+            .path("Library/Application Support/NestedData")
+            .exists(),
+        "данные вложенного приложения не должны удаляться"
     );
 }
 
