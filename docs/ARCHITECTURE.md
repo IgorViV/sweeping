@@ -7,6 +7,7 @@
 
 Связанные документы: [README](../README.md) — пользовательская документация,
 [ядро](../crates/core/README.md) — библиотечный крейт,
+[JSON-контракт](JSON.md) — машинный вывод,
 [CI](../.github/workflows/ci.yml) — проверки, [тесты](../tests/cli.rs) —
 интеграционные сценарии.
 
@@ -57,12 +58,12 @@ APFS-клонов и hardlinks.
 | Показатель | Значение |
 |---|---|
 | Модулей | 11 (8 в ядре + 3 в CLI) |
-| Строк в `crates/core` + `src/` | 2 796 |
-| Строк интеграционных тестов | 593 |
+| Строк в `crates/core` + `src/` | 2 908 |
+| Строк интеграционных тестов | 631 |
 | Тестов | 60 (34 unit core + 6 unit CLI + 20 integration) |
 | Внешних зависимостей | 0 |
 | `unsafe` | 0 |
-| Release-бинарь | ≈525 КиБ (537 328 байт) |
+| Release-бинарь | ≈541 КиБ (553 856 байт) |
 | MSRV | Rust 1.70 |
 | Платформа | macOS |
 
@@ -160,12 +161,12 @@ flowchart TD
 | Модуль | LOC | Ответственность | Зависит от |
 |---|---:|---|---|
 | [options.rs](../crates/core/src/options.rs) | 61 | `Command`, `Categories`, `Options` — конфигурация без argv | — |
-| [scan.rs](../crates/core/src/scan.rs) | 462 | обход, фильтры, размеры; модель `Category`/`Candidate` | apps, leftover, rules, human |
+| [scan.rs](../crates/core/src/scan.rs) | 524 | обход, фильтры, размеры; модель `Category`/`Candidate` | apps, leftover, rules, human |
 | [apps.rs](../crates/core/src/apps.rs) | 334 | множество токенов установленных приложений | human |
 | [leftover.rs](../crates/core/src/leftover.rs) | 260 | политика «это хвост?», системный denylist | human |
 | [rules.rs](../crates/core/src/rules.rs) | 256 | каталог кэшей и политика удаления | options, scan, human |
 | [clean.rs](../crates/core/src/clean.rs) | 279 | `plan`/`execute`: удаление, корзина, журнал | options, rules, scan, journal, human |
-| [journal.rs](../crates/core/src/journal.rs) | 99 | JSONL-журнал, best-effort | scan, human |
+| [journal.rs](../crates/core/src/journal.rs) | 100 | JSONL-журнал, best-effort | scan, human |
 | [human.rs](../crates/core/src/human.rs) | 467 | размеры, возраст, имена, безопасность путей, права, JSON-escape | — |
 
 **CLI `sweepings` (bin, MIT):**
@@ -174,9 +175,9 @@ flowchart TD
 |---|---:|---|---|
 | [main.rs](../src/main.rs) | 84 | точка входа, разрешение `root`, диспетчеризация | cli, apps, scan, clean, report |
 | [cli.rs](../src/cli.rs) | 224 | ручной парсер аргументов, `HELP` | options, human |
-| [report.rs](../src/report.rs) | 250 | таблица/JSON для `scan`, dry-run и результат `clean` | options, clean, rules, scan, journal, human |
+| [report.rs](../src/report.rs) | 290 | таблица/JSON для `scan`, dry-run и результат `clean` | options, clean, rules, scan, journal, human |
 
-Итого 2 796 строк в коде (включая `lib.rs`), 2 238 из них — ядро.
+Итого 2 908 строк в коде (включая `lib.rs`), 2 310 из них — ядро.
 
 Три особенности видны на графе:
 
@@ -202,7 +203,7 @@ argv
  └─ cli::parse ──► Options
       ├─ HOME / --root ──► canonicalize ──► root (не "/")
       ├─ InstalledApps::load ──► tokens
-      └─ scan::collect ──► Vec<Candidate> (по убыванию размера)
+      └─ scan::collect ──► ScanResult (candidates + skipped)
             ├─ Command::Scan ──► report::table / report::json
             └─ Command::Clean
                   ├─ clean::plan ──► planned
@@ -241,6 +242,9 @@ argv
 | `Category` | [scan.rs](../crates/core/src/scan.rs#L17) | `Leftover` / `Cache` / `Trash`; `as_str()` для UI, `id()` для JSON |
 | `Spec` | scan.rs (приватный) | кандидат до измерения: путь, категория, `safe`, `note` |
 | `Candidate` | [scan.rs](../crates/core/src/scan.rs#L42) | `Spec` + `bytes` + `modified` + `foreign_mount` |
+| `ScanResult` | scan.rs | `candidates` + `skipped` |
+| `Skipped` | scan.rs | путь, категория, `reason`, `bytes?`, `detail?` |
+| `SkipReason` | scan.rs | `too_small` / `unsafe_path` |
 | `CacheRule` | [rules.rs](../crates/core/src/rules.rs#L6) | статическая пара `(rel, label)` известного кэша |
 | `InstalledApps` | [apps.rs](../crates/core/src/apps.rs#L40) | инкапсулированный `HashSet<String>` токенов |
 
@@ -383,7 +387,7 @@ State`, `HTTPStorages`, `Application Scripts`, `Logs`, `Preferences`.
 4. Применить `--min-size` (кроме корзины), собрать `Candidate`.
 5. Отсортировать по убыванию размера.
 
-Измерение ([path_size](../crates/core/src/scan.rs#L305)) — итеративный обход со стеком,
+Измерение ([path_size](../crates/core/src/scan.rs#L367)) — итеративный обход со стеком,
 без рекурсии; симлинки пропускаются; суммируются длины файлов (не блоки, не
 hardlinks, не APFS-клоны). Одновременно сравнивается `st_dev` каждого
 каталога с устройством корня: если внутри есть смонтированный том, обход не
@@ -456,14 +460,21 @@ hardlinks, не APFS-клоны). Одновременно сравнивает�
 
 | Формат | Ключи верхнего уровня |
 |---|---|
-| `scan --json` | `root`, `min_size`, `total_bytes`, `deletable_bytes`, `candidates[]` |
-| `clean --json` (dry-run) | `dry_run: true`, `planned_count`, `planned_bytes`, `planned_deleted_count/bytes`, `planned_moved_count/bytes`, `journal`, `planned[]` |
-| `clean --json` (execute) | `dry_run: false`, `deleted_count`, `moved_count`, `freed_bytes`, `moved_bytes`, `journal`, `deleted[]`, `moved[{path,trash}]`, `errors[]` |
-| Журнал (JSONL) | `time`, `action`, `category`, `path`, `bytes`, `destination` (для переноса) |
+| `scan --json` | `schema_version`, `root`, `min_size`, `total_bytes`, `deletable_bytes`, `skipped_count`, `candidates[]`, `skipped[]` |
+| `clean --json` (dry-run) | `schema_version`, `dry_run: true`, `planned_count`, `planned_bytes`, `planned_deleted_count/bytes`, `planned_moved_count/bytes`, `journal`, `planned[]` |
+| `clean --json` (execute) | `schema_version`, `dry_run: false`, `deleted_count`, `moved_count`, `freed_bytes`, `moved_bytes`, `journal`, `deleted[]`, `moved[{path,trash}]`, `errors[]` |
+| Журнал (JSONL) | `schema_version`, `time`, `action`, `category`, `path`, `bytes`, `destination` (для переноса) |
 | Кандидат в `scan` | `path`, `category`, `safe`, `foreign_mount`, `bytes`, `age_days`, `deletable`, `action`, `note` |
+| Пропуск в `scan` | `path`, `category`, `reason` (`too_small` / `unsafe_path`), `bytes?`, `detail?` |
 
-JSON собирается вручную (`format!` + `escape_json`) — следствие zero-dep.
-Схема нигде не описана формально; тесты проверяют подстроки.
+Версия контракта — `JSON_SCHEMA_VERSION = 1` (в ядре). Полное описание,
+причины пропусков и правила совместимости — в [JSON.md](JSON.md). Добавление
+необязательных полей версию не повышает, ломающие изменения — повышают;
+`skipped` содержит только то, что прошло обнаружение и фильтр категорий, но
+было отброшено политикой (размер или unsafe path).
+
+JSON по-прежнему собирается вручную (`format!` + `escape_json`) — следствие
+zero-dep; контракт проверяется интеграционными тестами.
 
 ### Коды возврата
 
@@ -484,7 +495,7 @@ Dry-run не пишет журнал.
 |---|---:|---|---|
 | Unit (core) | 34 | `#[cfg(test)]` в `crates/core` | размеры/возраст, `safe_target` и другой том, политику хвостов и кэшей, `token_matches`, `unique_destination`, права |
 | Unit (CLI) | 6 | `#[cfg(test)]` в `src/cli.rs` | парсинг аргументов, категории, `--dry-run` |
-| Integration | 20 | [tests/cli.rs](../tests/cli.rs) | чёрный ящик через бинарь и `--root`: scan/clean, dry-run, корзина, симлинки (включая журнал), журнал, JSON, exit code, права |
+| Integration | 20 | [tests/cli.rs](../tests/cli.rs) | чёрный ящик через бинарь и `--root`: scan/clean, dry-run, корзина, симлинки (включая журнал), журнал, JSON-контракт (`schema_version`, `skipped`), exit code, права |
 
 Шов тестируемости — **`--root`**: весь файловый мир подменяется фикстурой,
 при этом запускается настоящий бинарь. Фикстуры создаются атомарно в
@@ -506,7 +517,7 @@ Dry-run не пишет журнал.
 
 - Rust 2021, `rust-version = 1.70` (на этой границе появился `OnceLock`),
   без внешних зависимостей (внутри workspace — `sweepings-core`).
-- Release: `lto = true`, `codegen-units = 1`, `strip = true` → ≈525 КиБ.
+- Release: `lto = true`, `codegen-units = 1`, `strip = true` → ≈541 КиБ.
 - CI: macOS, `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace --locked`, `cargo build --workspace --release --locked`.
@@ -559,7 +570,7 @@ Dry-run не пишет журнал.
 
 **Сильные стороны:**
 
-1. Минимализм: 2,8k строк, zero-dep, zero-`unsafe`, один бинарь; ядро отделено от CLI.
+1. Минимализм: 2,9k строк, zero-dep, zero-`unsafe`, один бинарь; ядро отделено от CLI.
 2. Безопасность централизована (`safe_target`, `ensure_same_device_tree`) и
    применена в глубину.
 3. Чистая политика → дешёвые и быстрые юнит-тесты.
@@ -574,7 +585,7 @@ Dry-run не пишет журнал.
 | 2 | Дублирование системных знаний в `apps` и `leftover` | уже приводило к пропуску `group.com.apple.*` | единый `system.rs`: Apple-префиксы, динамические токены, denylist |
 | 3 | `human` смешивает форматирование и безопасность | риск при правках | `units.rs`, `paths.rs`, `json.rs`, `fsutil.rs` |
 | 4 | Нет диагностики пропусков | непонятно, почему элемент не удалён | `--verbose` или поле `skipped` с причиной |
-| 5 | Ручной JSON без схемы | хрупкий контракт для скриптов | описать схему, golden-тесты |
+| 5 | JSON собирается вручную (`format!`) | риск ошибок формата, нет типизированного writer | golden-тесты; схема уже описана в `docs/JSON.md` |
 | 6 | Нет инъекции FS/приложений | тесты зависят от хоста, сбои не покрыты | трейт `Fs` или env-переопределение корней |
 | 7 | `Options` допускает невалидные комбинации | тихая путаница флагов | раздельные структуры аргументов или валидация |
 | 8 | Hardlinks/клоны врут в размерах | завышенная оценка освобождения | учитывать `nlink()` или помечать «оценка» |

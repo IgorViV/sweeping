@@ -58,6 +58,42 @@ pub struct SizeInfo {
     pub foreign_mount: bool,
 }
 
+/// Причина, по которой обнаруженный путь не попал в результат сканирования.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipReason {
+    /// Размер меньше `--min-size` (для корзины не применяется).
+    TooSmall,
+    /// Путь не прошёл `safe_target`: симлинк, другой том, allowlist и т. п.
+    UnsafePath,
+}
+
+impl SkipReason {
+    /// Стабильный идентификатор для JSON.
+    pub fn id(self) -> &'static str {
+        match self {
+            SkipReason::TooSmall => "too_small",
+            SkipReason::UnsafePath => "unsafe_path",
+        }
+    }
+}
+
+/// Запись, которая прошла обнаружение, но была исключена до выдачи.
+#[derive(Clone, Debug)]
+pub struct Skipped {
+    pub path: PathBuf,
+    pub category: Category,
+    pub reason: SkipReason,
+    pub bytes: Option<u64>,
+    pub detail: Option<String>,
+}
+
+/// Результат сканирования: кандидаты и отброшенные пути с причинами.
+#[derive(Debug, Default)]
+pub struct ScanResult {
+    pub candidates: Vec<Candidate>,
+    pub skipped: Vec<Skipped>,
+}
+
 struct Spec {
     path: PathBuf,
     category: Category,
@@ -135,7 +171,7 @@ fn looks_like_uuid(name: &str) -> bool {
     true
 }
 
-pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> Vec<Candidate> {
+pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> ScanResult {
     let mut specs: Vec<Spec> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
 
@@ -262,16 +298,31 @@ pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> Vec<Cand
         }
     }
 
-    // Отбрасываем категории, которые не выбраны, и пути, ведущие через
-    // символические ссылки: и то, и другое должно быть видно и в scan, и в clean.
-    specs.retain(|spec| {
-        category_enabled(spec.category, options) && safe_target(root, &spec.path).is_ok()
-    });
+    // Выключенные категории — выбор пользователя, а не «пропуск»: в отчёт
+    // они не попадают. Всё, что прошло фильтр категорий, но не прошло
+    // проверку пути, фиксируется в `skipped`.
+    let mut skipped: Vec<Skipped> = Vec::new();
+    let mut kept: Vec<Spec> = Vec::new();
+    for spec in specs {
+        if !category_enabled(spec.category, options) {
+            continue;
+        }
+        match safe_target(root, &spec.path) {
+            Ok(()) => kept.push(spec),
+            Err(detail) => skipped.push(Skipped {
+                path: spec.path,
+                category: spec.category,
+                reason: SkipReason::UnsafePath,
+                bytes: None,
+                detail: Some(detail),
+            }),
+        }
+    }
 
-    let paths: Vec<PathBuf> = specs.iter().map(|spec| spec.path.clone()).collect();
+    let paths: Vec<PathBuf> = kept.iter().map(|spec| spec.path.clone()).collect();
     let sizes = sizes_of(root, &paths);
 
-    let mut candidates: Vec<Candidate> = specs
+    let mut candidates: Vec<Candidate> = kept
         .into_iter()
         .zip(sizes)
         .filter_map(|(spec, size)| {
@@ -279,6 +330,13 @@ pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> Vec<Cand
             // применяется: иначе `clean --yes --trash` молча ничего бы не делал
             // для корзины меньше `--min-size`.
             if spec.category != Category::Trash && size.bytes < options.min_size {
+                skipped.push(Skipped {
+                    path: spec.path,
+                    category: spec.category,
+                    reason: SkipReason::TooSmall,
+                    bytes: Some(size.bytes),
+                    detail: None,
+                });
                 return None;
             }
             let modified = fs::symlink_metadata(&spec.path)
@@ -297,7 +355,11 @@ pub fn collect(root: &Path, apps: &InstalledApps, options: &Options) -> Vec<Cand
         .collect();
 
     candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.bytes));
-    candidates
+    skipped.sort_by(|a, b| a.path.cmp(&b.path));
+    ScanResult {
+        candidates,
+        skipped,
+    }
 }
 
 /// Суммарный размер пути без перехода по символическим ссылкам. Заодно

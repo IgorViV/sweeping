@@ -17,4 +17,13 @@ pub mod scan;
 pub use apps::InstalledApps;
 pub use clean::{execute, plan, Execution};
 pub use options::{Categories, Command, Options};
-pub use scan::{collect, path_size, Candidate, Category, SizeInfo};
+pub use scan::{
+    collect, path_size, Candidate, Category, ScanResult, SizeInfo, SkipReason, Skipped,
+};
+
+/// Версия JSON-контракта для `scan`/`clean`/журнала.
+///
+/// Меняется только при несовместимом изменении: удаление/переименование
+/// полей, смена типа или семантики. Добавление необязательных полей версию
+/// не повышает. Правила — в `docs/JSON.md`.
+pub const JSON_SCHEMA_VERSION: u32 = 1;

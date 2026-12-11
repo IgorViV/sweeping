@@ -110,12 +110,28 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).to_string()
 }
 
+/// Вырезает массив верхнего уровня `"key":[...]` из простого JSON.
+fn json_array<'a>(json: &'a str, key: &str) -> &'a str {
+    let marker = format!("\"{key}\":[");
+    let start = json
+        .find(&marker)
+        .unwrap_or_else(|| panic!("нет массива {key} в {json}"));
+    let rest = &json[start..];
+    let end = rest
+        .find(']')
+        .unwrap_or_else(|| panic!("нет конца массива {key} в {json}"));
+    &rest[..=end]
+}
+
 #[test]
 fn scan_reports_all_categories() {
     let fixture = Fixture::new();
     let output = fixture.run(&["scan", "--json"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let json = stdout(&output);
+    assert!(json.contains("\"schema_version\":1"), "{json}");
+    assert!(json.contains("\"skipped_count\":0"), "{json}");
+    assert!(json.contains("\"skipped\":[]"), "{json}");
     assert!(json.contains("\"category\":\"cache\""), "{json}");
     assert!(json.contains("\"category\":\"leftover\""), "{json}");
     assert!(json.contains("\"category\":\"trash\""), "{json}");
@@ -165,6 +181,11 @@ fn clean_without_yes_is_dry_run() {
         !fixture.path(".sweepings/journal.jsonl").exists(),
         "dry-run не должен писать журнал"
     );
+
+    let json_dry = fixture.run(&["clean", "--json"]);
+    let json = stdout(&json_dry);
+    assert!(json.contains("\"schema_version\":1"), "{json}");
+    assert!(json.contains("\"dry_run\":true"), "{json}");
 }
 
 #[test]
@@ -172,6 +193,11 @@ fn clean_deletes_only_safe_caches_by_default() {
     let fixture = Fixture::new();
     let output = fixture.run(&["clean", "--yes", "--json"]);
     assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("\"schema_version\":1"),
+        "{}",
+        stdout(&output)
+    );
     assert!(
         !fixture.path("Library/Caches/pip").exists(),
         "кэш pip должен удалиться"
@@ -228,10 +254,12 @@ fn leftovers_are_moved_to_trash_by_default() {
     );
 
     let json = stdout(&output);
+    assert!(json.contains("\"schema_version\":1"), "{json}");
     assert!(json.contains("\"moved_count\":1"), "{json}");
     assert!(json.contains("\"moved_bytes\":"), "{json}");
 
     let journal = fs::read_to_string(fixture.path(".sweepings/journal.jsonl")).unwrap();
+    assert!(journal.contains("\"schema_version\":1"), "{journal}");
     assert!(journal.contains("move_to_trash"), "{journal}");
     assert!(journal.contains("TotallyGoneAppZz"), "{journal}");
     assert!(journal.contains("\"destination\""), "{journal}");
@@ -335,10 +363,14 @@ fn intermediate_symlink_is_not_followed() {
 
     let scan = run_root(&home, &["scan", "--json"]);
     assert!(scan.status.success(), "{}", stderr(&scan));
+    let json = stdout(&scan);
     assert!(
-        !stdout(&scan).contains("Library/Caches/pip"),
-        "путь через симлинк не должен попадать в scan: {}",
-        stdout(&scan)
+        !json_array(&json, "candidates").contains("Library/Caches/pip"),
+        "путь через симлинк не должен попадать в кандидаты: {json}"
+    );
+    assert!(
+        json.contains("\"reason\":\"unsafe_path\""),
+        "отказ пути должен быть виден в skipped: {json}"
     );
 
     let clean = run_root(&home, &["clean", "--yes", "--json"]);
@@ -365,11 +397,17 @@ fn min_size_filters_small_entries() {
     ]);
     assert!(output.status.success());
     let json = stdout(&output);
-    assert!(
-        !json.contains("Library/Caches/pip"),
-        "2 МиБ меньше порога 10M"
+    assert_eq!(
+        json_array(&json, "candidates"),
+        "\"candidates\":[]",
+        "2 МиБ и 3 МиБ меньше порога 10M: {json}"
     );
-    assert!(json.contains("\"candidates\":[]"));
+    assert!(json.contains("\"skipped_count\":2"), "{json}");
+    assert!(json.contains("\"reason\":\"too_small\""), "{json}");
+    assert!(
+        json_array(&json, "skipped").contains("Library/Caches/pip"),
+        "путь должен быть в skipped: {json}"
+    );
 }
 
 #[test]
