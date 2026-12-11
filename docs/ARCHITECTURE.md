@@ -58,12 +58,12 @@ APFS-клонов и hardlinks.
 | Показатель | Значение |
 |---|---|
 | Модулей | 11 (8 в ядре + 3 в CLI) |
-| Строк в `crates/core` + `src/` | 2 908 |
-| Строк интеграционных тестов | 631 |
-| Тестов | 60 (34 unit core + 6 unit CLI + 20 integration) |
+| Строк в `crates/core` + `src/` | 3 016 |
+| Строк интеграционных тестов | 700 |
+| Тестов | 66 (36 unit core + 7 unit CLI + 23 integration) |
 | Внешних зависимостей | 0 |
 | `unsafe` | 0 |
-| Release-бинарь | ≈541 КиБ (553 856 байт) |
+| Release-бинарь | ≈541 КиБ (553 872 байт) |
 | MSRV | Rust 1.70 |
 | Платформа | macOS |
 
@@ -162,10 +162,10 @@ flowchart TD
 |---|---:|---|---|
 | [options.rs](../crates/core/src/options.rs) | 61 | `Command`, `Categories`, `Options` — конфигурация без argv | — |
 | [scan.rs](../crates/core/src/scan.rs) | 524 | обход, фильтры, размеры; модель `Category`/`Candidate` | apps, leftover, rules, human |
-| [apps.rs](../crates/core/src/apps.rs) | 334 | множество токенов установленных приложений | human |
+| [apps.rs](../crates/core/src/apps.rs) | 371 | множество токенов установленных приложений | human |
 | [leftover.rs](../crates/core/src/leftover.rs) | 260 | политика «это хвост?», системный denylist | human |
 | [rules.rs](../crates/core/src/rules.rs) | 256 | каталог кэшей и политика удаления | options, scan, human |
-| [clean.rs](../crates/core/src/clean.rs) | 279 | `plan`/`execute`: удаление, корзина, журнал | options, rules, scan, journal, human |
+| [clean.rs](../crates/core/src/clean.rs) | 327 | `plan`/`execute`: удаление, корзина, журнал | options, rules, scan, journal, human |
 | [journal.rs](../crates/core/src/journal.rs) | 100 | JSONL-журнал, best-effort | scan, human |
 | [human.rs](../crates/core/src/human.rs) | 467 | размеры, возраст, имена, безопасность путей, права, JSON-escape | — |
 
@@ -173,11 +173,11 @@ flowchart TD
 
 | Модуль | LOC | Ответственность | Зависит от |
 |---|---:|---|---|
-| [main.rs](../src/main.rs) | 84 | точка входа, разрешение `root`, диспетчеризация | cli, apps, scan, clean, report |
-| [cli.rs](../src/cli.rs) | 224 | ручной парсер аргументов, `HELP` | options, human |
+| [main.rs](../src/main.rs) | 90 | точка входа, разрешение `root`, диспетчеризация | cli, apps, scan, clean, report |
+| [cli.rs](../src/cli.rs) | 241 | ручной парсер аргументов, `HELP` | options, human |
 | [report.rs](../src/report.rs) | 290 | таблица/JSON для `scan`, dry-run и результат `clean` | options, clean, rules, scan, journal, human |
 
-Итого 2 908 строк в коде (включая `lib.rs`), 2 310 из них — ядро.
+Итого 3 016 строк в коде (включая `lib.rs`), 2 395 из них — ядро.
 
 Три особенности видны на графе:
 
@@ -299,7 +299,9 @@ stateDiagram-v2
 ### 7.1. Установленные приложения ([apps.rs](../crates/core/src/apps.rs))
 
 Источники: `/Applications`, `/System/Applications`, их `Utilities`,
-`$HOME/Applications`. Для каждого `.app` собираются:
+`$HOME/Applications`. Подкаталоги обходятся на два уровня вглубь (вендорские
+папки вроде `Adobe Photoshop 2024/`), внутрь `.app` обход не заходит. Для
+каждого найденного `.app` собираются:
 
 - имя бандла (нормализованное, минимум 3 символа);
 - `CFBundleIdentifier` и его части (минимум 4 символа). Бинарный plist
@@ -418,7 +420,8 @@ hardlinks, не APFS-клоны). Одновременно сравнивает�
      канонически `root/.Trash`, при создании `0700`) → `unique_destination`
      (`Имя (n)`, до 10 000) → `rename`;
    - иначе `remove_candidate`: `safe_target` → `ensure_same_device_tree` →
-     для корзины `empty_directory` (каталог остаётся), иначе
+     для корзины `empty_directory` (каталог остаётся; ошибки по отдельным
+     записям не прерывают очистку остальных), иначе
      `remove_dir_all`/`remove_file`.
 4. После каждой успешной мутации — `journal::record`.
 5. Ошибки аккумулируются в `Execution.errors`, выполнение продолжается.
@@ -493,9 +496,9 @@ Dry-run не пишет журнал.
 
 | Уровень | Кол-во | Где | Что проверяет |
 |---|---:|---|---|
-| Unit (core) | 34 | `#[cfg(test)]` в `crates/core` | размеры/возраст, `safe_target` и другой том, политику хвостов и кэшей, `token_matches`, `unique_destination`, права |
-| Unit (CLI) | 6 | `#[cfg(test)]` в `src/cli.rs` | парсинг аргументов, категории, `--dry-run` |
-| Integration | 20 | [tests/cli.rs](../tests/cli.rs) | чёрный ящик через бинарь и `--root`: scan/clean, dry-run, корзина, симлинки (включая журнал), журнал, JSON-контракт (`schema_version`, `skipped`), exit code, права |
+| Unit (core) | 36 | `#[cfg(test)]` в `crates/core` | размеры/возраст, `safe_target` и другой том, политику хвостов и кэшей, `token_matches`, `unique_destination`, права |
+| Unit (CLI) | 7 | `#[cfg(test)]` в `src/cli.rs` | парсинг аргументов, категории, `--dry-run` |
+| Integration | 23 | [tests/cli.rs](../tests/cli.rs) | чёрный ящик через бинарь и `--root`: scan/clean, dry-run, корзина, симлинки (включая журнал), журнал, JSON-контракт (`schema_version`, `skipped`), exit code, права |
 
 Шов тестируемости — **`--root`**: весь файловый мир подменяется фикстурой,
 при этом запускается настоящий бинарь. Фикстуры создаются атомарно в
@@ -570,7 +573,7 @@ Dry-run не пишет журнал.
 
 **Сильные стороны:**
 
-1. Минимализм: 2,9k строк, zero-dep, zero-`unsafe`, один бинарь; ядро отделено от CLI.
+1. Минимализм: 3,0k строк, zero-dep, zero-`unsafe`, один бинарь; ядро отделено от CLI.
 2. Безопасность централизована (`safe_target`, `ensure_same_device_tree`) и
    применена в глубину.
 3. Чистая политика → дешёвые и быстрые юнит-тесты.

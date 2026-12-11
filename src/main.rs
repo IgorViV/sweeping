@@ -28,6 +28,8 @@ fn main() {
         }
     };
 
+    cli::warn_ignored(&options);
+
     let root = match options.root.clone() {
         Some(root) => root,
         None => match default_home() {
@@ -45,6 +47,10 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if !root.is_dir() {
+        eprintln!("sweepings: {}: не каталог", root.display());
+        std::process::exit(2);
+    }
     if root == Path::new("/") {
         eprintln!("sweepings: работа с корнем файловой системы запрещена; укажите --root <DIR>");
         std::process::exit(2);

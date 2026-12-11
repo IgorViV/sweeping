@@ -30,7 +30,7 @@ sweepings — безопасная очистка диска macOS
   --trash                разрешить очистку ~/.Trash
   --category <LIST>      ограничить категории: leftovers,caches,trash
   --root <DIR>           работать с другим домашним каталогом (не /)
-  --yes                  действительно удалять (без него clean — dry-run)
+  -y, --yes              действительно удалять (без него clean — dry-run)
   --dry-run              печатать план, ничего не удалять
   -h, --help             эта справка
   -V, --version          версия
@@ -77,10 +77,9 @@ fn parse_categories(value: &str) -> Result<Categories, ParseError> {
 }
 
 fn parse_days(value: &str) -> Result<u64, ParseError> {
-    value
-        .trim()
-        .trim_end_matches('d')
-        .parse()
+    let text = value.trim();
+    let text = text.strip_suffix('d').unwrap_or(text);
+    text.parse()
         .map_err(|_| ParseError::Usage(format!("--older-than: не число дней: {value}")))
 }
 
@@ -153,6 +152,16 @@ pub fn parse(args: &[String]) -> Result<Options, ParseError> {
     Ok(options)
 }
 
+/// Предупреждает о флагах, которые ничего не делают в выбранном режиме.
+pub fn warn_ignored(options: &Options) {
+    if options.command == Command::Scan && options.yes {
+        eprintln!("sweepings: --yes не действует для scan");
+    }
+    if options.permanent && !options.include_leftovers {
+        eprintln!("sweepings: --permanent без --leftovers не действует");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,6 +223,14 @@ mod tests {
     fn help_and_version() {
         assert!(matches!(parse(&args(&["--help"])), Err(ParseError::Help)));
         assert!(matches!(parse(&args(&["-V"])), Err(ParseError::Version)));
+        assert!(HELP.contains("-y, --yes"));
+    }
+
+    #[test]
+    fn parses_days_and_rejects_repeated_suffix() {
+        let options = parse(&args(&["scan", "--older-than", "7d"])).unwrap();
+        assert_eq!(options.older_than, Some(7));
+        assert!(parse(&args(&["scan", "--older-than", "7dd"])).is_err());
     }
 
     #[test]

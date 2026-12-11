@@ -195,22 +195,42 @@ fn unique_destination(trash: &Path, source: &Path) -> Result<PathBuf, String> {
 }
 
 /// Очищает каталог, удаляя его содержимое, но оставляя сам каталог.
+///
+/// Ошибки по отдельным записям не прерывают очистку: остальные записи
+/// всё равно удаляются, а ошибки возвращаются одной строкой.
 fn empty_directory(path: &Path) -> Result<(), String> {
     let entries = fs::read_dir(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    for entry in entries.flatten() {
+    let mut errors: Vec<String> = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                errors.push(format!("{}: {error}", path.display()));
+                continue;
+            }
+        };
         let entry_path = entry.path();
         let meta = match fs::symlink_metadata(&entry_path) {
             Ok(meta) => meta,
-            Err(error) => return Err(format!("{}: {error}", entry_path.display())),
+            Err(error) => {
+                errors.push(format!("{}: {error}", entry_path.display()));
+                continue;
+            }
         };
         let result = if meta.is_dir() && !meta.file_type().is_symlink() {
             fs::remove_dir_all(&entry_path)
         } else {
             fs::remove_file(&entry_path)
         };
-        result.map_err(|error| format!("{}: {error}", entry_path.display()))?;
+        if let Err(error) = result {
+            errors.push(format!("{}: {error}", entry_path.display()));
+        }
     }
-    Ok(())
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 #[cfg(test)]
@@ -260,6 +280,34 @@ mod tests {
         assert!(!is_move(&item, &options));
         let (item, options) = make_candidate(Category::Cache, false);
         assert!(!is_move(&item, &options));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn empty_directory_continues_after_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_dir("empty");
+        let trash = root.join("trash");
+        fs::create_dir(&trash).unwrap();
+        fs::write(trash.join("free.bin"), b"x").unwrap();
+        let locked = trash.join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::write(locked.join("inner.bin"), b"x").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let result = empty_directory(&trash);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = result.expect_err("ошибка должна быть");
+        assert!(error.contains("locked"), "{error}");
+        assert!(
+            !trash.join("free.bin").exists(),
+            "остальные записи должны удаляться"
+        );
+        assert!(locked.exists(), "неудаляемый каталог остаётся");
+
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
